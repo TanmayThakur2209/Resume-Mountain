@@ -18,7 +18,7 @@ export function EvaluationProgress() {
         <Progress aria-label={`${batch.project}: ${batch.value}% completed (mock data)`} className="h-1.5 bg-[#ecebe4] [&_[data-slot=progress-indicator]]:bg-sage" value={batch.value} />
         <div className="mt-1.5 flex justify-between text-xs text-[#999d94]"><span>{batch.reviewed} of {batch.total} profiles reviewed</span><span>{batch.total - batch.reviewed} remaining</span></div>
       </div>)}
-      <Button asChild className="mt-1 h-10 w-full justify-start rounded-none border-t border-[#eeece5] px-0 text-sm text-[#71816d]" variant="ghost"><Link to="/evaluation">Explore evaluation workspace <MoveUpRight aria-hidden="true" size={17} /></Link></Button>
+      <Button asChild className="mt-1 h-10 w-full justify-start rounded-none border-t border-[#eeece5] px-0 text-sm text-[#71816d]" variant="ghost"><Link to="/evaluations">Explore evaluation workspace <MoveUpRight aria-hidden="true" size={17} /></Link></Button>
     </CardContent>
   </Card>;
 }
