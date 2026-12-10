@@ -12,10 +12,12 @@
     "build:web": "tsc --noEmit && vite build",
     "deploy": "eve deploy",
     "dev": "vite --host 127.0.0.1",
+    "dev:api": "node --env-file-if-exists=.env.local --experimental-strip-types server/index.ts",
     "dev:agent": "eve dev",
     "eval": "eve eval",
     "preview": "vite preview --host 127.0.0.1",
     "start": "eve start",
+    "test:api": "node --experimental-strip-types --test server/app.test.ts server/auth/auth.test.ts server/auth/authorization.test.ts server/lib/env.test.ts server/lib/request-validation.test.ts server/middleware/error-handler.test.ts src/lib/api/client.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

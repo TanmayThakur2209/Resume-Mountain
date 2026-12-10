@@ -1,6 +1,6 @@
 # Resume Mountain Architecture
 
-**Status:** Proposed technical foundation. Development and verification will happen locally on Windows first, using Node.js 26 and npm. Production deployment, production infrastructure, and hosting selection are deferred until the final release phase, after the application is complete and verified. Authentication, OAuth ownership, queue scope, and parsing providers remain modular decisions to confirm before implementation.
+**Status:** Local-first technical foundation. Phases 1A–1D establish the React/Vite shell, Node API, Eve development connection, and local-only authentication/authorization foundation. Development and verification use Windows, Node.js 26, and npm. Production deployment, production infrastructure, and hosting selection remain deferred until the final release phase. Production authentication, OAuth ownership, queue scope, and parsing providers remain decisions for later phases.
 
 ## Goals and invariants
 
@@ -41,7 +41,7 @@ flowchart LR
   Hooks --> Audit[(Append-only domain audit events)]
 ```
 
-The application API/domain services own authentication, authorization, transactions, candidate/project state, deterministic scoring, external effects, and the source of truth. Eve coordinates model work, approvals, and resumable agent activity. Eve session history is not the hiring-domain audit log. During local development, the TypeScript API runs as a separate local service; Vite proxies browser API requests and Eve's `/eve/` routes so the browser uses local origins. The adapter interfaces isolate authentication, database access, file storage, and integrations so production providers can be introduced later without changing product workflows.
+The application API/domain services own authentication, authorization, transactions, candidate/project state, deterministic scoring, external effects, and the source of truth. Eve coordinates model work, approvals, and resumable agent activity. Eve session history is not the hiring-domain audit log. The implemented local API runs as a separate Node HTTP service; Vite proxies `/api/*` to it and Eve's installed `eveVite()` plugin proxies `/eve/v1/*` through the same browser origin. Authentication, database access, file storage, and integrations remain modular so production providers can be introduced later without changing product workflows.
 
 ## Windows-first local development
 
@@ -49,28 +49,31 @@ The primary development environment is Windows with PowerShell, Node.js 26, npm,
 
 ### Local services and provider abstractions
 
-- **Frontend:** React + TypeScript + Vite on loopback. Vite proxies requests to the local TypeScript API and Eve runtime. Use `eve/vite` where the installed Eve 1.10 integration fits; confirm exact middleware/routing setup from installed docs when authoring.
-- **Backend:** TypeScript Node API/domain services, separate from UI and agent prompts. Run locally beside Eve. The API owns auth, authorization, transactions, persistence and integrations.
+- **Frontend:** React 19 + TypeScript + Vite 8.4 on `127.0.0.1:5173`. `vite.config.ts` keeps the existing `eveVite()` integration and proxies `/api` to `127.0.0.1:3001`.
+- **Backend:** Node.js 26 native HTTP server with TypeScript type stripping; no additional HTTP framework. `server/index.ts` starts the API on loopback, `server/app.ts` routes requests, and middleware provides consistent errors and low-PII request logging. Start it beside Vite/Eve.
 - **Database:** local PostgreSQL; Drizzle owns app schema and migrations. Eve durable workflow storage uses its documented local workflow world by default, or a separately configured local PostgreSQL workflow world when durable database-backed workflow verification is needed. Keep Eve workflow data logically distinct from application tables.
 - **File storage:** define a `FileStorageProvider` interface and use a `LocalFileStorage` adapter rooted inside the local project data directory (outside source control). Store only keys and metadata in Postgres. Keep a future S3-compatible adapter behind the same interface.
-- **Authentication:** use a local development auth adapter/seeded test identities behind the same server-side auth interface used by future providers. Never treat a client-provided tenant ID as authorization.
+- **Authentication:** a server-configured local development provider now implements the provider-neutral auth/session interfaces. Production auth is not implemented; never treat a client-provided tenant ID as authorization.
 - **Integrations:** make parser/OCR and Gmail/phone integrations provider adapters. Local mode can use fixtures/mock adapters and must show unconfigured status instead of attempting external actions.
 
 ### Environment variable names
 
-Keep local configuration in an ignored `.env.local` (or the established ignored local env file). Commit only an example containing names and descriptions, no credentials or real connection values. Names to define as the modules are added:
+Keep local configuration in an ignored `.env.local` (or the established ignored local env file). Commit only an example containing names and descriptions, no credentials or real connection values. Names currently used and reserved for later modules:
 
 | Variable | Local purpose |
 |---|---|
 | `NODE_ENV` | Set to development locally. |
 | `APP_BASE_URL` | Local browser origin. |
 | `API_PORT` | Local TypeScript API port. |
+| `VITE_API_BASE_URL` | Optional browser API origin override; leave unset for the same-origin Vite proxy. Never place secrets here. |
 | `DATABASE_URL` | Local PostgreSQL connection used by the application/Drizzle. |
 | `WORKFLOW_POSTGRES_URL` | Optional local PostgreSQL URL if Eve is configured with the Postgres workflow world; otherwise leave unset and use the documented local world. |
 | `STORAGE_PROVIDER` | `local` for Windows development; future adapter selection is configuration-driven. |
 | `LOCAL_STORAGE_ROOT` | Local resume/object directory, excluded from source control. |
-| `AUTH_PROVIDER` | Local auth adapter selection. |
-| `SESSION_SECRET` | Local-only secret used by the selected session implementation. |
+| `AUTH_PROVIDER` | Required explicit value `local-development`; startup rejects missing/unsupported providers and refuses production mode. |
+| `LOCAL_AUTH_EMAIL`, `LOCAL_AUTH_PASSWORD` | Required local sign-in credentials; password must be at least 12 characters. Keep only in ignored `.env.local`. |
+| `LOCAL_AUTH_USER_ID`, `LOCAL_AUTH_TENANT_ID`, `LOCAL_AUTH_DISPLAY_NAME`, `LOCAL_AUTH_ROLE` | Required server-side local manager identity; role is `owner`, `admin`, or `manager`. The browser cannot choose these values. |
+| `SESSION_TTL_SECONDS` | Optional session lifetime from 300 to 604800 seconds; defaults to 28800 seconds. |
 | `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY` | Optional local model credentials, depending on the selected Eve model route. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Optional Gmail OAuth configuration; omit when using a fixture adapter. |
 | `RESUME_PARSER_PROVIDER`, `RESUME_PARSER_API_KEY` | Optional parser/OCR adapter and credential. |
@@ -80,42 +83,47 @@ Never place secret values in these docs, source control, browser-exposed `VITE_*
 
 ### PowerShell setup and run commands
 
-The project currently has the Eve starter scripts only. Frontend/API/database scripts below are planned for Phase 1/2 and become runnable only after those modules are approved and created.
+The frontend and API are now runnable locally. Configure the required local authentication variables in ignored `.env.local`; `npm run dev:api` validates them and fails closed if they are missing. Use two PowerShell terminals; `npm run dev` starts Vite and its Eve integration, and `npm run dev:api` starts the local API. The API reads `.env.local` with Node's `--env-file-if-exists` option. PostgreSQL is not part of this phase.
 
 ```powershell
 # Confirm the supported local runtime.
 node --version # v26.x
 npm --version
 
-# Start the installed local PostgreSQL Windows service (inspect the service name first).
-Get-Service *postgres*
-$pgServiceName = Get-Service *postgres* | Select-Object -First 1 -ExpandProperty Name
-Start-Service -Name $pgServiceName
-
-# Install only after implementation approval and dependency changes are committed.
-npm ci
-
-# Copy the example locally, then enter machine-specific values in the ignored file.
-Copy-Item .env.local.example .env.local
+# Configure ignored local API and development-login values; do not commit this file.
+if (-not (Test-Path .env.local)) { New-Item -ItemType File .env.local | Out-Null }
 notepad .env.local
 
-# Terminal 1: existing Eve development TUI/server.
-npm run dev
+# Set these names in .env.local (no values are supplied in this document):
+# NODE_ENV, API_PORT, AUTH_PROVIDER, APP_BASE_URL
+# LOCAL_AUTH_EMAIL, LOCAL_AUTH_PASSWORD, LOCAL_AUTH_USER_ID
+# LOCAL_AUTH_TENANT_ID, LOCAL_AUTH_DISPLAY_NAME, LOCAL_AUTH_ROLE
+# SESSION_TTL_SECONDS is optional.
 
-# Terminal 2: planned Vite dev server; Eve routes are proxied locally after eveVite is configured.
-npm exec -- vite --host 127.0.0.1
-
-# Terminal 3: planned TypeScript API dev script (not present in the starter yet).
+# Terminal 1: API on 127.0.0.1:3001.
 npm run dev:api
 
-# Planned local database migration and seed scripts (not present until Phase 2).
-npm run db:migrate
-npm run db:seed
+# Terminal 2: React/Vite on 127.0.0.1:5173, with Eve's local dev server/proxy.
+npm run dev
+
+# Verification commands in another terminal.
+npm run typecheck
+npm run test:api
+npm run build:web
+npm run build:agent
+
+# Browser requests use the Vite origin; API is proxied locally.
+Invoke-RestMethod http://127.0.0.1:5173/api/health
+Invoke-RestMethod http://127.0.0.1:5173/api/ready
 ```
+
+Open the Vite URL in a browser. The first visit redirects to `/login`; use the local credentials configured in `.env.local`. If Vite selects a port other than 5173, update `APP_BASE_URL` to that exact loopback origin and restart the API. Sign out from the top-right account control. Local credentials are never shipped to the browser.
 
 For durable-workflow verification, use local Eve development for authoring and interaction tests, then run the built agent with Eve's local durable world using `npm run build` and `npm run start` (the existing scripts map to `eve build` and `eve start`). Verify recovery by interrupting and restarting the local process with its `.eve/.workflow-data` intact. If the Postgres workflow world is selected for local verification, bootstrap its documented schema against local PostgreSQL and set `WORKFLOW_POSTGRES_URL`; do not use production services for local development.
 
 ### React client
+
+`src/lib/api/client.ts` provides the typed same-origin JSON client, credentials-included cookie requests, consistent `ApiClientError`, and abort/timeout handling; `src/lib/api/auth.ts` and `src/lib/api/health.ts` expose authentication and health calls. `src/app/auth/AuthProvider.tsx` loads identity from `/api/auth/me`, tracks loading/authenticated/unauthenticated/error states, and submits login/logout actions. `RequireAuth` protects the application shell and keeps an internal return destination; `/login` is outside the protected shell. The UI uses role and tenant values only as identity display data, never as its authorization decision. The Topbar displays the authenticated manager identity and a sign-out action. `src/features/evaluations/components/EveAgentPanel.tsx` remains a clearly labeled local development Eve chat, not a recruitment evaluation engine; it must not receive candidate information.
 
 React owns public application and manager screens: project setup, job criteria/forms, private upload, candidate review, a separate shortlist page, interview stages, feedback, and settings. Use Eve’s React client for agent session streaming and approval UI. Use authenticated application APIs for ordinary CRUD and sensitive state changes.
 
@@ -123,7 +131,45 @@ Visual direction: warm off-white surfaces, muted sage and beige, rounded cards, 
 
 ### Backend and Eve boundaries
 
-Proposed boundaries (not created yet): `server/routes/` for HTTP handlers; `server/auth/` for tenant/project authorization; `server/services/` for recruitment domain operations; `server/integrations/` for storage, parser/OCR, Google OAuth/Gmail, and optional phone services; `shared/schemas/` for Zod contracts; `db/schema/` and `db/migrations/` for Drizzle data definitions.
+Implemented API structure: `server/index.ts` validates configuration and starts the native Node HTTP service; `server/app.ts` owns request dispatch; `server/routes/health.ts` and `server/routes/auth.ts` implement health/readiness and local authentication; `server/middleware/` handles errors, request logging, and CSRF origin checks; `server/auth/` defines provider/session interfaces and the local-only provider, opaque session service, and reusable role/tenant/project authorization; `server/services/health-service.ts` builds service status; `server/lib/` contains Zod environment parsing, request validation, and typed API errors; `shared/schemas/` defines Zod 4 API/auth contracts; `shared/types/` exports inferred types. API responses use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. `GET /api/health` reports application, environment, and UTC server timestamp. `GET /api/ready` only reports process readiness. Authentication endpoints are detailed below. Unknown paths use the common error envelope. Node's built-in `node:test` covers backend and API client behavior without a test dependency. Recruitment CRUD, PostgreSQL persistence, and production auth are not implemented.
+
+#### Authentication and authorization foundation (Phase 1D)
+
+`AuthProvider` authenticates credentials; `AuthService` coordinates identity lookup and sessions; `AuthSessionStore` is a provider-neutral contract; `InMemoryAuthSessionStore` is explicitly local-development only. The local provider loads one manager identity and credential from server environment variables. Startup requires `AUTH_PROVIDER=local-development` and all identity/credential settings, validates them with Zod 4, and refuses `NODE_ENV=production`; no fallback production authentication exists. Validation errors report variable names but omit values.
+
+Login creates a 256-bit cryptographically random opaque token. Only its SHA-256 digest is kept in the process-local session map. The raw token is sent only as `resume_mountain_session`, an `HttpOnly; SameSite=Lax; Path=/` cookie with `Max-Age`; `Secure` is added when the server is configured for production HTTPS. Session expiry is checked server-side. Logout revokes the session and clears the same cookie, including when already logged out. Cookies are not readable from JavaScript and credentials are not stored in localStorage/sessionStorage. Because sessions live only in process memory, API restarts sign out users and this implementation is not production-ready.
+
+State-changing login/logout endpoints require an exact `Origin` match with the configured loopback `APP_BASE_URL` and reject cross-site Fetch Metadata. Vite proxying keeps browser requests same-origin; no permissive CORS policy or CSRF token is used. Future state-changing routes must use the reusable origin guard or a reviewed CSRF strategy.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/auth/me` | Returns the session-derived manager identity, including `userId`, `tenantId`, `email`, `displayName`, `role`, and non-secret `sessionId`; unauthenticated/invalid/expired sessions return 401. |
+| `POST /api/auth/login` | Zod-validates only `email` and `password`; returns generic 401 on invalid credentials; sets the HTTP-only cookie and returns identity, never the token. |
+| `POST /api/auth/logout` | Requires same origin, revokes any current session, clears cookie, and returns success when repeated. |
+
+`AuthorizationService` provides `requireRole`, `requireTenantAccess`, and `requireProjectAccess`; `requireAuthenticatedUser` resolves the cookie through the server-side session service. `TenantContext` is derived from the authenticated user. A request-supplied tenant ID can only be checked against that context and never changes it. Project authorization queries the `ProjectMembershipRepository` with the session tenant, project, and user IDs and checks a specific `view`, `manage`, or `evaluate` permission. No production or permanent in-memory project repository is provided; controlled test fixtures verify allow/deny behavior until Phase 2 persists memberships.
+
+Before production, replace the local credential provider and in-memory session store with reviewed production providers, secure and rotate session secrets/keys as appropriate, define persistent user/tenant/project membership records, add operational protections such as login throttling, and review cookie/domain/HTTPS/CSRF settings. Do not run the local provider with production data or claim production authentication readiness.
+
+#### Future Eve identity boundary
+
+The Eve browser channel currently uses Eve's local-development auth path independently of the application session. No application user or candidate data is sent to Eve. For future evaluation, the browser must ask the application API to start work; the API validates the HTTP-only session, derives tenant/user/role from that session, authorizes project membership, and records the manager action. Only then may a server-side workflow/tool receive the scoped project/application IDs and minimum required, versioned profile/evidence snapshot. Eve tools must call application services that repeat tenant/project authorization and state checks. Never accept browser-supplied role, tenant, manager identity, or raw unrestricted database access as authorization. This Phase 1D does not wire evaluation into Eve.
+
+#### Implemented API responses
+
+```json
+{"ok":true,"data":{"status":"ok","application":"Resume Mountain","environment":"development","timestamp":"2026-12-11T00:00:00.000Z"}}
+{"ok":true,"data":{"status":"ready"}}
+{"ok":false,"error":{"code":"not_found","message":"The requested API route was not found."}}
+```
+
+The timestamp is generated at request time. Future readiness checks should add dependencies only when those services are implemented; current readiness is process-only.
+
+### Eve frontend integration (installed Eve 1.10.0)
+
+The installed `node_modules/eve/docs/guides/frontend/vite.mdx`, `guides/frontend/index.mdx`, `guides/frontend/use-eve-agent/index.mdx`, and `API-INDEX.md` were checked before implementation. The existing `eveVite()` plugin remains configured and handles `/eve/v1/*` through Vite's development/preview origin; do not add an independent Eve proxy, guess SDK endpoints, or expose model credentials. The React integration uses documented `useEveAgent` (`send`, `respond`, `newSession`, session callbacks, messages/status/error) and `openInteractions(view)` APIs. It excludes sign-in prompts from ordinary approval/question responses, renders supported prompts, and answers only after a deliberate human click/submission. On session changes, it stores only the opaque Eve session ID in `sessionStorage`; resume uses the documented `initialSession: { sessionId, streamIndex: 0 }` and `resume: true` options, so the Eve service replays its session history. Reset clears the cursor. The session cursor is a convenience, not product audit history.
+
+Eve's generated `agent/channels/eve.ts` remains untouched. Local interaction uses its configured `localDev()` auth behavior through Eve's local development proxy; this is distinct from the newly implemented application cookie session. The generated `placeholderAuth()` remains unsuitable for production. The app authentication foundation does not authenticate the Eve channel, pass manager context to Eve, or connect it to evaluation. Do not treat the app cookie as Eve authorization unless a documented Eve auth integration is implemented and verified. Current Vite service ports are frontend `5173` (default, unless occupied), API `3001`, and Eve's internal development port managed by the installed Eve Vite plugin. The browser only addresses `/api` and `/eve/v1` on the Vite origin; no CORS setup is needed.
 
 Eve 1.10 capabilities fit as follows:
 
@@ -270,7 +316,7 @@ PostgreSQL is the product source of truth. Use Drizzle for application schema/mi
 
 ## Unresolved decisions
 
-1. Authentication provider, tenant model, roles and project permissions; define a local auth adapter first.
+1. Production authentication provider and identity lifecycle; Phase 1D establishes the local provider and initial roles, while persistent tenant membership and project permissions are deferred to Phase 2.
 2. Local PostgreSQL service/version, migration strategy, and workflow-world schema/retention boundaries.
 4. Parser/OCR and malware scanning vendors, supported formats, limits, and correction UX.
 5. Rubric semantics, weighting, missing-data behavior, reviewer disagreement and fairness-monitoring approach.

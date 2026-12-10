@@ -7,6 +7,7 @@ import { FilterControls } from "@/components/shared/FilterControls";
 import { MockDataNotice } from "@/components/shared/MockDataNotice";
 import { DataTable, type DataColumn } from "@/components/shared/DataTable";
 import { PageHeader } from "@/components/shared/PageHeader";
+import { EveAgentPanel } from "@/features/evaluations/components/EveAgentPanel";
 import { SearchInput } from "@/components/shared/SearchInput";
 import { StatusBadge } from "@/components/shared/StatusBadge";
 import { evaluationBatches, evaluationRuns, type EvaluationRun } from "@/features/mock-data";
@@ -27,6 +28,7 @@ export function EvaluationsPage() {
   return <>
     <PageHeader title="AI evaluation" description="Track manager-triggered evaluation batches and inspect prior run records." />
     <MockDataNotice>No real AI evaluations are connected. All progress and prior runs below are illustrative sample records; no model is currently reviewing candidates.</MockDataNotice>
+    <EveAgentPanel />
     <div className="mb-6 grid gap-4 sm:grid-cols-3">
       {[{ label: "Batches awaiting manager action", value: String(ready), icon: Clock3 }, { label: "Sample profiles in progress", value: "19", icon: Activity }, { label: "Previous sample runs", value: String(evaluationRuns.length), icon: FileSearch }].map(({ label, value, icon: Icon }) => <Card className="gap-0 rounded-xl border-line bg-[#fbfaf6] py-0" key={label}><CardContent className="flex items-center gap-4 p-5"><span className="flex size-11 items-center justify-center rounded-xl bg-sage-pale text-sage-deep"><Icon size={21} /></span><div><div className="text-sm text-[#747a70]">{label}</div><div className="mt-1 text-2xl font-semibold text-[#384337]">{value}</div></div></CardContent></Card>)}
     </div>

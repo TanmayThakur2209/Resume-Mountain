@@ -1,6 +1,6 @@
 # Resume Mountain Implementation Plan
 
-**Status:** Proposed; implementation has not started. The paths below are proposed modules, not created files. Primary development and verification are local on Windows with Node.js 26 and npm. Production deployment, production infrastructure, and hosting selection are deferred until Phase 9, after the application is complete and passes local verification. Phases are ordered and gated by the decisions and acceptance criteria stated here.
+**Status:** Phases 1A–1D are implemented locally. Phases 2 onward remain planned and must not start automatically. Primary development and verification are local on Windows with Node.js 26 and npm. Production deployment, production infrastructure, and hosting selection are deferred until Phase 9, after the application is complete and passes local verification. Phases are ordered and gated by the decisions and acceptance criteria stated here.
 
 ## Delivery rules
 
@@ -13,7 +13,7 @@
 - Evaluation runs are immutable snapshots. Corrections/re-evaluation append a new run linked to the old one.
 - Application services own product state; Eve owns orchestration/durable agent activity. Side effects must be authorized, auditable and idempotent.
 - Use Windows PowerShell, Node.js 26 and npm for the primary development loop. Keep local services and provider adapters modular so production replacements can be introduced later.
-- Do not initialize the frontend, install dependencies, modify manifests or write application source until implementation approval.
+- Do not begin a later phase, add dependencies, or change architecture decisions without its implementation approval. Preserve completed work and keep production deployment deferred.
 
 ## Phase 0 — Confirm architecture decisions
 
@@ -25,15 +25,21 @@
 
 **Acceptance:** local Windows development, local database/workflow, storage abstraction, and modular provider boundaries are explicit; product decisions needed for implementation are recorded; production hosting/infrastructure remain deferred; no implementation relies on implicit assumptions.
 
-## Phase 1 — Secure app and Eve foundation
+## Phase 1 — Frontend, API, Eve and authentication foundations
 
-**Tasks/files:** after approval, establish the Windows local developer loop; add `vite.config.ts`, `index.html`, `src/main.tsx`, `src/app/`, `src/styles/`; configure documented `eveVite()`/React integration; extend `tsconfig.json` includes; add the TypeScript Node API under `server/` with `server/routes/`, `server/auth/`, and shared schemas under `shared/schemas/`; wire Vite proxying to the local API and Eve routes. Add a local auth adapter and keep the authentication interface provider-neutral. Keep Eve module imports lean.
+**Phase 1A — Frontend foundation:** React 19, TypeScript, Vite 8, Tailwind CSS 4 and the Resume Mountain responsive design system; preserve Eve's Vite plugin and model configuration.
 
-**Tests:** PowerShell runbook verification; typecheck/build; local frontend/API/Eve connectivity; auth tests for unauthenticated, wrong-tenant/project and role-limited access; schema tests; verify logs/tool outputs redact secrets and unnecessary candidate data.
+**Phase 1B — Application shell:** responsive layout, navigation and feature pages with clearly identified mock dashboard data.
 
-**Dependencies:** Phase 0; approved React/Vite/local-auth dependencies. Local setup and run commands are documented in `ARCHITECTURE.md`; planned scripts `dev:api`, `db:migrate`, and `db:seed` are not present in the starter and must be added during implementation.
+**Phase 1C — API/Eve boundary:** native Node HTTP API, Zod 4 contracts, `/api/health` and `/api/ready`, typed API client, Vite `/api` proxy, documented Eve React chat/stream/resume and approval UI. The chat remains development-only and disconnected from candidate data/evaluation.
 
-**Acceptance:** Windows local topology runs React/Vite, TypeScript API and Eve; Vite proxies local API/Eve routes; modular auth denies by default and reusable tenant/project checks pass; no production host is selected; no business behavior is exposed prematurely.
+**Phase 1D — Authentication and authorization (implemented):** `server/auth/` contains `AuthProvider`, `AuthService`, opaque session handling, local-only provider and reusable role/tenant/project guards; `server/routes/auth.ts` implements `/api/auth/me`, `/login`, `/logout`; `server/middleware/csrf.ts` validates request Origin; `shared/schemas/auth.ts` validates identity/login contracts; `src/app/auth/` provides session state and protected routes; `src/features/auth/pages/LoginPage.tsx` supplies the local sign-in screen. Project membership remains a repository interface with controlled test fixtures, not a fake in-memory project store. Local credentials are server-only environment variables, and startup refuses production mode. No PostgreSQL, recruitment CRUD or evaluation behavior was added.
+
+**Tests/validation:** Node built-in `node:test` covers login success/failure/missing data, session creation/retrieval/expiry/invalidity/logout, cookie flags and token secrecy, no-session 401s, CSRF origin checks, production provider rejection, role limits, tenant isolation, project membership/permissions and browser tenant override attempts. `npm run typecheck`, `npm run test:api`, `npm run build:web`, and `npm run build:agent` are the Phase 1 verification commands. Local end-to-end verification must start API with configured `.env.local`, then Vite/Eve; verify login, `/api/auth/me`, protected-route redirect, sign-out, health routes and Eve health route.
+
+**Dependencies:** Phase 0; Phase 1 added no packages. Node 26's type stripping and built-in test runner are used for local server/tests. Run commands and environment variable names are documented in `ARCHITECTURE.md`.
+
+**Acceptance:** Phases 1A–1D have a working Windows local frontend/API/Eve topology; unauthenticated users reach login, authenticated session identity comes from the server, logout revokes the session, and role/tenant/project checks are reusable and tested. Cookies are HTTP-only, same-site, origin-protected, and never expose raw tokens to JavaScript. The local auth provider fails closed in production. Eve remains disconnected from mock evaluation batches and candidate data. Phase 1 completion does not authorize Phase 2.
 
 ## Phase 2 — Persistence, storage and audit primitives
 

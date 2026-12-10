@@ -1,13 +1,19 @@
 import { createBrowserRouter, Navigate } from "react-router-dom";
 import { AppShell } from "@/components/layout/AppShell";
+import { RequireAuth } from "@/app/auth/RequireAuth";
+
+function ProtectedAppShell() {
+  return <RequireAuth><AppShell /></RequireAuth>;
+}
 
 function RouteLoadingFallback() {
   return <div className="flex min-h-screen items-center justify-center bg-background text-sm text-muted-foreground" role="status">Loading workspace…</div>;
 }
 
 export const router = createBrowserRouter([
+  { path: "/login", lazy: async () => ({ Component: (await import("@/features/auth/pages/LoginPage")).LoginPage }) },
   {
-    element: <AppShell />,
+    element: <ProtectedAppShell />,
     HydrateFallback: RouteLoadingFallback,
     children: [
       { path: "/", element: <Navigate to="/overview" replace /> },
