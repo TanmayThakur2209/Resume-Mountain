@@ -24,7 +24,7 @@ npm run dev:api
 npm run dev
 ```
 
-Open `http://localhost:5173`. Local model settings are `AI_PROVIDER=groq` and `AI_MODEL=openai/gpt-oss-120b`. To use the preserved Gateway route, set `AI_PROVIDER=gateway` and `AI_MODEL=openai/gpt-6-luna-fast`. The API and Eve both read the server-side configuration; model credentials are never exposed to React.
+Open `http://127.0.0.1:5173` (use this exact address, not `localhost`: the API only accepts requests from the origin set in `APP_BASE_URL`). Local model settings are `AI_PROVIDER=groq` and `AI_MODEL=openai/gpt-oss-120b`. To use the preserved Gateway route, set `AI_PROVIDER=gateway` and `AI_MODEL=openai/gpt-6-luna-fast`. The API and Eve both read the server-side configuration; model credentials are never exposed to React.
 
 For synthetic resume and evaluation verification, run `npm run test:api`, `npm run test:db`, `npm run typecheck`, `npm run build:web`, and `npm run build:agent`. See [local resume processing setup](docs/LOCAL_RESUME_PROCESSING.md) for provider, OCR, and recovery details.
 
