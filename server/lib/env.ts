@@ -53,8 +53,8 @@ export function parseServerEnvironment(input: NodeJS.ProcessEnv = process.env): 
     }, "must be a loopback HTTP origin during local development"),
     LOCAL_AUTH_EMAIL: z.email().transform((value) => value.toLowerCase()),
     LOCAL_AUTH_PASSWORD: z.string().min(12),
-    LOCAL_AUTH_USER_ID: z.string().min(1),
-    LOCAL_AUTH_TENANT_ID: z.string().min(1),
+    LOCAL_AUTH_USER_ID: z.uuid(),
+    LOCAL_AUTH_TENANT_ID: z.uuid(),
     LOCAL_AUTH_DISPLAY_NAME: z.string().trim().min(1),
     LOCAL_AUTH_ROLE: roleSchema,
   });

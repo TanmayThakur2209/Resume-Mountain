@@ -1,40 +1,23 @@
-import { useMemo, useState } from "react";
-import { BriefcaseBusiness, MapPin, Users } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader } from "@/components/ui/card";
-import { EmptyState } from "@/components/shared/EmptyState";
-import { FilterControls } from "@/components/shared/FilterControls";
-import { MockDataNotice } from "@/components/shared/MockDataNotice";
+import { useEffect, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
+import { BriefcaseBusiness, Plus, Search } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { SearchInput } from "@/components/shared/SearchInput";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import { projects } from "@/features/mock-data";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { recruitmentApi, type Project } from "@/lib/api/recruitment";
 
 export function ProjectsPage() {
-  const [query, setQuery] = useState("");
-  const [status, setStatus] = useState("All statuses");
-  const [mode, setMode] = useState("All modes");
-  const filtered = useMemo(() => projects.filter((project) => {
-    const text = `${project.title} ${project.organization} ${project.location}`.toLowerCase();
-    return text.includes(query.trim().toLowerCase()) && (status === "All statuses" || project.status === status) && (mode === "All modes" || project.mode === mode);
-  }), [query, status, mode]);
-
+  const [items, setItems] = useState<Project[]>([]); const [query, setQuery] = useState(""); const [mode, setMode] = useState(""); const [status, setStatus] = useState(""); const [page, setPage] = useState(1); const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true); const [error, setError] = useState(""); const [creating, setCreating] = useState(false); const [name, setName] = useState(""); const [description, setDescription] = useState(""); const [recruitmentMode, setRecruitmentMode] = useState<"public" | "private">("private");
+  async function load() { setLoading(true); setError(""); try { const params = new URLSearchParams({ page: String(page), pageSize: "25" }); if (query) params.set("search", query); if (mode) params.set("mode", mode); if (status) params.set("status", status); const result = await recruitmentApi.projects(params.toString()); setItems(result.items); setTotal(result.total); } catch (e) { setError(e instanceof Error ? e.message : "Could not load projects."); } finally { setLoading(false); } }
+  useEffect(() => { void load(); }, [query, mode, status, page]);
+  async function create(event: FormEvent) { event.preventDefault(); try { const created = await recruitmentApi.createProject({ name, description: description || null, recruitmentMode }); setCreating(false); setName(""); setDescription(""); window.location.assign(`/projects/${created.id}`); } catch (e) { setError(e instanceof Error ? e.message : "Could not create project."); } }
   return <>
-    <PageHeader title="Recruitment projects" description="Keep each search organized, from the first application through manager review." action={<Badge className="border border-[#e7ddca] bg-[#f1ebdf] px-3 py-1.5 text-xs text-[#806f4f]">Sample workspace</Badge>} />
-    <MockDataNotice>These projects and application totals are sample data for interface review. Project creation, publishing, and candidate intake are not connected.</MockDataNotice>
-    <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(220px,1fr)_190px_170px]"><SearchInput label="Search projects" onChange={setQuery} placeholder="Search title, organization, location" value={query} /><FilterControls label="Status" onChange={setStatus} options={["All statuses", "Open", "Draft", "Paused", "Evaluating"].map((value) => ({ label: value, value }))} value={status} /><FilterControls label="Mode" onChange={setMode} options={["All modes", "Public", "Private"].map((value) => ({ label: value, value }))} value={mode} /></div>
-    {filtered.length === 0 ? <EmptyState title="No matching projects" description="Try another search or clear one of the filters." icon={BriefcaseBusiness} /> : <div className="grid gap-4 xl:grid-cols-2">
-      {filtered.map((project) => <Card className="gap-0 rounded-2xl border-line bg-[#fbfaf6] py-0 shadow-sm transition hover:border-[#d5dbcf]" key={project.id}>
-        <CardHeader className="flex flex-row items-start justify-between gap-4 px-5 pb-3 pt-5">
-          <div className="flex min-w-0 items-start gap-3"><span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-sage-pale text-sage-deep"><BriefcaseBusiness aria-hidden="true" size={21} /></span><div className="min-w-0"><p className="mb-1 mt-0 text-sm text-[#81877d]">{project.organization}</p><h2 className="m-0 text-lg font-semibold tracking-tight text-[#394238]">{project.title}</h2></div></div>
-          <StatusBadge status={project.status === "Evaluating" ? "In progress" : project.status} />
-        </CardHeader>
-        <CardContent className="px-5 pb-5">
-          <div className="mb-4 flex flex-wrap gap-x-5 gap-y-2 text-sm text-[#747a70]"><span className="inline-flex items-center gap-2"><MapPin size={16} />{project.location}</span><span className="inline-flex items-center gap-2"><Users size={16} />{project.applications} applications</span></div>
-          <div className="flex items-center justify-between border-t border-[#eeece5] pt-4"><span className="inline-flex items-center gap-2 text-sm text-[#747a70]"><span className={`rounded-md px-2.5 py-1 text-xs font-medium ${project.mode === "Public" ? "bg-[#eaf0e6] text-[#5d7759]" : "bg-[#f1ebdf] text-[#806f4f]"}`}>{project.mode} recruitment</span>Updated {project.updated.toLowerCase()}</span><Button disabled size="sm" variant="outline">Details unavailable</Button></div>
-        </CardContent>
-      </Card>)}
-    </div>}
+    <PageHeader title="Recruitment projects" description="Create and manage public searches or private candidate intake projects." action={<Button onClick={() => setCreating((value) => !value)}><Plus size={16} /> New project</Button>} />
+    {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+    {creating && <Card className="mb-5 rounded-2xl border-line bg-[#fbfaf6]"><CardContent className="p-5"><form className="grid gap-3 md:grid-cols-2" onSubmit={create}><label className="text-sm">Project name<input required minLength={2} maxLength={200} className="mt-1 h-11 w-full rounded-lg border border-line bg-white px-3" value={name} onChange={e => setName(e.target.value)} /></label><label className="text-sm">Recruitment mode<select className="mt-1 h-11 w-full rounded-lg border border-line bg-white px-3" value={recruitmentMode} onChange={e => setRecruitmentMode(e.target.value as "public" | "private")}><option value="private">Private resume intake</option><option value="public">Public applications</option></select></label><label className="text-sm md:col-span-2">Description<textarea maxLength={4000} className="mt-1 min-h-20 w-full rounded-lg border border-line bg-white p-3" value={description} onChange={e => setDescription(e.target.value)} /></label><div className="flex gap-2 md:col-span-2"><Button type="submit">Create project</Button><Button type="button" variant="outline" onClick={() => setCreating(false)}>Cancel</Button></div></form></CardContent></Card>}
+    <div className="mb-5 grid gap-3 sm:grid-cols-[minmax(220px,1fr)_180px_180px]"><label className="relative"><span className="sr-only">Search projects</span><Search aria-hidden="true" className="absolute left-3 top-3 text-muted-foreground" size={17} /><input placeholder="Search projects" value={query} onChange={e => { setQuery(e.target.value); setPage(1); }} className="h-11 w-full rounded-xl border border-line bg-white pl-10 pr-3" /></label><select aria-label="Filter by mode" value={mode} onChange={e => { setMode(e.target.value); setPage(1); }} className="h-11 rounded-xl border border-line bg-white px-3"><option value="">All modes</option><option value="public">Public</option><option value="private">Private</option></select><select aria-label="Filter by status" value={status} onChange={e => { setStatus(e.target.value); setPage(1); }} className="h-11 rounded-xl border border-line bg-white px-3"><option value="">All statuses</option>{["draft", "active", "on_hold", "closed", "archived"].map(s => <option key={s} value={s}>{s.replace("_", " ")}</option>)}</select></div>
+    {loading ? <p role="status">Loading recruitment projects…</p> : items.length === 0 ? <div className="rounded-2xl border border-dashed border-[#d9ded3] bg-[#fbfaf6] p-10 text-center"><BriefcaseBusiness className="mx-auto mb-3 text-sage-deep" /><h2 className="text-lg font-semibold">No projects yet</h2><p className="text-sm text-muted-foreground">Create a project to publish a role or begin private resume intake.</p></div> : <><div className="grid gap-4 xl:grid-cols-2">{items.map(project => <Card key={project.id} className="rounded-2xl border-line bg-[#fbfaf6]"><CardContent className="p-5"><div className="flex items-start justify-between gap-3"><div><p className="m-0 text-xs uppercase tracking-wide text-muted-foreground">{project.recruitmentMode} recruitment</p><h2 className="mb-1 mt-2 text-xl font-semibold"><Link className="hover:underline" to={`/projects/${project.id}`}>{project.name}</Link></h2><p className="m-0 text-sm text-muted-foreground">{project.configuration.jobTitle}</p></div><StatusBadge status={project.status.replace("_", " ")} /></div><div className="mt-5 flex items-center justify-between border-t border-line pt-4 text-sm text-muted-foreground"><span>{project.applicationCount} applications</span><span>Updated {new Date(project.updatedAt).toLocaleDateString()}</span></div></CardContent></Card>)}</div><div className="mt-4 flex items-center justify-between text-sm text-muted-foreground"><span>{total} projects</span><div className="flex gap-2"><Button size="sm" variant="outline" disabled={page <= 1} onClick={() => setPage(n => n - 1)}>Previous</Button><span className="px-2 py-1">{page}</span><Button size="sm" variant="outline" disabled={page * 25 >= total} onClick={() => setPage(n => n + 1)}>Next</Button></div></div></>}
   </>;
 }

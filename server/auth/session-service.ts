@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import type { AuthSession, AuthSessionStore } from "./types.ts";
+import type { AuditEventInput } from "../../shared/schemas/audit.ts";
 
 function digestToken(token: string): string {
   return createHash("sha256").update(token, "utf8").digest("hex");
@@ -34,7 +35,16 @@ export class AuthSessionService {
       createdAt,
       expiresAt: createdAt + this.ttlMs,
     };
-    await this.store.set(digestToken(token), session);
+    const auditEvent: AuditEventInput = {
+      eventType: "auth.login_succeeded",
+      organizationId: user.tenantId,
+      actorType: "user",
+      actorUserId: user.userId,
+      resourceType: "auth_session",
+      resourceId: session.sessionId,
+      metadata: { provider: "local-development" },
+    };
+    await this.store.set(digestToken(token), session, auditEvent);
     return { token, session };
   }
 
@@ -52,6 +62,31 @@ export class AuthSessionService {
 
   async revoke(token: string | undefined): Promise<void> {
     if (!token || !/^[A-Za-z0-9_-]{40,60}$/.test(token)) return;
-    await this.store.delete(digestToken(token));
+    const key = digestToken(token);
+    const session = await this.store.get(key);
+    if (!session) return;
+    const auditEvent: AuditEventInput = {
+      eventType: "auth.logout",
+      organizationId: session.user.tenantId,
+      actorType: "user",
+      actorUserId: session.user.userId,
+      resourceType: "auth_session",
+      resourceId: session.sessionId,
+      metadata: {},
+    };
+    await this.store.delete(key, auditEvent);
+  }
+
+  async revokeAll(session: AuthSession): Promise<number> {
+    if (!this.store.revokeAll) throw new Error("Bulk session revocation is not supported by this session store.");
+    return this.store.revokeAll(session.user.tenantId, session.user.userId, (session) => ({
+      eventType: "auth.session_revoked",
+      organizationId: session.user.tenantId,
+      actorType: "user",
+      actorUserId: session.user.userId,
+      resourceType: "auth_session",
+      resourceId: session.sessionId,
+      metadata: { reason: "all_user_sessions" },
+    }));
   }
 }

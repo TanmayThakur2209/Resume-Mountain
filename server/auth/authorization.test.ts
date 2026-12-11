@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { AuthSession, ProjectMembership, ProjectMembershipRepository } from "./types.ts";
+import type { AuthSession, ProjectMembership, ProjectMembershipRepository, ProjectRoleGrantRepository } from "./types.ts";
 import { AuthorizationService } from "./authorization-service.ts";
 import { ApiError } from "../lib/api-error.ts";
 
@@ -22,6 +22,12 @@ class FixtureMemberships implements ProjectMembershipRepository {
     return this.memberships.find((membership) =>
       membership.tenantId === input.tenantId && membership.projectId === input.projectId && membership.userId === input.userId,
     );
+  }
+}
+
+class FixtureRoleGrants implements ProjectRoleGrantRepository {
+  async canGrantRole(input: { actorUserId: string; targetUserId: string }) {
+    return input.actorUserId === "owner-1" && input.targetUserId === "manager-2";
   }
 }
 
@@ -51,4 +57,13 @@ test("project guard accepts a membership with the required project permission", 
   ]));
   await authorization.requireProjectAccess(session, "project-1", "evaluate");
   await assert.rejects(authorization.requireProjectAccess(session, "project-1", "manage"), (error: unknown) => error instanceof ApiError && error.status === 403);
+});
+
+test("project role grants require an owner/admin, another active user and the persisted tenant/project grant check", async () => {
+  const ownerSession: AuthSession = { ...session, user: { ...session.user, userId: "owner-1", role: "owner" } };
+  const authorization = new AuthorizationService(new FixtureMemberships([]), new FixtureRoleGrants());
+  await authorization.requireProjectRoleGrant(ownerSession, "project-1", "manager-2");
+  await assert.rejects(authorization.requireProjectRoleGrant(session, "project-1", "manager-2"), (error: unknown) => error instanceof ApiError && error.status === 403);
+  await assert.rejects(authorization.requireProjectRoleGrant(ownerSession, "project-1", "owner-1"), (error: unknown) => error instanceof ApiError && error.status === 403);
+  await assert.rejects(authorization.requireProjectRoleGrant(ownerSession, "project-1", "other"), (error: unknown) => error instanceof ApiError && error.status === 403);
 });

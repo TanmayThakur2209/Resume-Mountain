@@ -1,0 +1,1 @@
+ALTER TABLE "project_memberships" ADD CONSTRAINT "project_memberships_no_self_assign_ck" CHECK ("project_memberships"."assigned_by_user_id" <> "project_memberships"."user_id");

@@ -15,5 +15,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src/**/*.ts", "src/**/*.tsx", "server/**/*.ts", "shared/**/*.ts", "agent/**/*.ts", "evals/**/*.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "src/**/*.tsx", "server/**/*.ts", "shared/**/*.ts", "agent/**/*.ts", "evals/**/*.ts", "vite.config.ts", "drizzle.config.ts"]
 }

@@ -7,11 +7,15 @@ export const healthDataSchema = z.object({
   timestamp: z.iso.datetime(),
 });
 
-export const readyDataSchema = z.object({ status: z.literal("ready") });
+export const readyDataSchema = z.object({
+  status: z.literal("ready"),
+  dependencies: z.object({ database: z.literal("available") }),
+});
 
 export const apiErrorSchema = z.object({
   code: z.string().min(1),
   message: z.string().min(1),
+  details: z.record(z.string(), z.unknown()).optional(),
 });
 
 export const healthResponseSchema = z.object({ ok: z.literal(true), data: healthDataSchema });

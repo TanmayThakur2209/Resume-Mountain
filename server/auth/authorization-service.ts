@@ -1,4 +1,4 @@
-import type { AuthSession, ProjectMembershipRepository, ProjectPermission, TenantContext } from "./types.ts";
+import type { AuthSession, ProjectMembershipRepository, ProjectPermission, ProjectRoleGrantRepository, TenantContext } from "./types.ts";
 import { ApiError } from "../lib/api-error.ts";
 
 const roleHierarchy = {
@@ -9,9 +9,11 @@ const roleHierarchy = {
 
 export class AuthorizationService {
   private readonly projectMemberships: ProjectMembershipRepository;
+  private readonly projectRoleGrants?: ProjectRoleGrantRepository;
 
-  constructor(projectMemberships: ProjectMembershipRepository) {
+  constructor(projectMemberships: ProjectMembershipRepository, projectRoleGrants?: ProjectRoleGrantRepository) {
     this.projectMemberships = projectMemberships;
+    this.projectRoleGrants = projectRoleGrants;
   }
 
   requireRole(session: AuthSession, allowedRoles: readonly AuthSession["user"]["role"][]): void {
@@ -47,6 +49,23 @@ export class AuthorizationService {
     }
     if (!membership.permissions.includes(permission)) {
       throw new ApiError(403, "forbidden", "You do not have the required permission for this recruitment project.");
+    }
+  }
+
+  async requireProjectRoleGrant(session: AuthSession, projectId: string, targetUserId: string): Promise<void> {
+    if (session.user.role !== "owner" && session.user.role !== "admin") {
+      throw new ApiError(403, "forbidden", "Only organization owners or admins can assign project roles.");
+    }
+    if (session.user.userId === targetUserId) {
+      throw new ApiError(403, "forbidden", "You cannot assign a project role to yourself.");
+    }
+    if (!this.projectRoleGrants || !(await this.projectRoleGrants.canGrantRole({
+      tenantId: session.user.tenantId,
+      projectId,
+      actorUserId: session.user.userId,
+      targetUserId,
+    }))) {
+      throw new ApiError(403, "forbidden", "Project role assignment is not authorized.");
     }
   }
 }

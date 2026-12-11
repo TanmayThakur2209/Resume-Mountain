@@ -1,4 +1,5 @@
 import type { AuthSession, AuthSessionStore } from "./types.ts";
+import type { AuditEventInput } from "../../shared/schemas/audit.ts";
 
 /** Process-local store for local development only. Replace with a shared persistent store before production. */
 export class InMemoryAuthSessionStore implements AuthSessionStore {
@@ -8,11 +9,11 @@ export class InMemoryAuthSessionStore implements AuthSessionStore {
     return this.sessions.get(tokenDigest);
   }
 
-  async set(tokenDigest: string, session: AuthSession): Promise<void> {
+  async set(tokenDigest: string, session: AuthSession, _auditEvent?: AuditEventInput): Promise<void> {
     this.sessions.set(tokenDigest, session);
   }
 
-  async delete(tokenDigest: string): Promise<void> {
+  async delete(tokenDigest: string, _auditEvent?: AuditEventInput): Promise<void> {
     this.sessions.delete(tokenDigest);
   }
 }

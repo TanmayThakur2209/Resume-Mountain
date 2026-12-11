@@ -4,6 +4,7 @@ import { handleApiError } from "./middleware/error-handler.ts";
 import { logRequest } from "./middleware/request-logger.ts";
 import { handleAuthRoute } from "./routes/auth.ts";
 import { handleHealthRoute } from "./routes/health.ts";
+import { handleRecruitmentRoute, type RecruitmentRouteOptions } from "./routes/recruitment.ts";
 
 export interface ApiServerOptions {
   applicationName?: string;
@@ -11,6 +12,8 @@ export interface ApiServerOptions {
   authService?: AuthService;
   expectedOrigin?: string;
   sessionTtlSeconds?: number;
+  databaseReady?: () => Promise<boolean>;
+  recruitment?: RecruitmentRouteOptions;
 }
 
 export function createApiServer(options: ApiServerOptions = {}): Server {
@@ -23,17 +26,18 @@ export function createApiServer(options: ApiServerOptions = {}): Server {
 
     void (async () => {
       try {
-        if (handleHealthRoute(request, response, applicationName, environment)) return;
+        if (await handleHealthRoute(request, response, applicationName, environment, options.databaseReady ?? (async () => false))) return;
         if (await handleAuthRoute(request, response, {
           authService: options.authService,
           expectedOrigin: options.expectedOrigin,
           secureCookies: environment === "production",
           sessionTtlSeconds: options.sessionTtlSeconds,
         })) return;
+        if (options.recruitment && await handleRecruitmentRoute(request, response, options.recruitment)) return;
         response.writeHead(404, { "content-type": "application/json; charset=utf-8" });
         response.end(JSON.stringify({ ok: false, error: { code: "not_found", message: "The requested API route was not found." } }));
       } catch (error) {
-        handleApiError(error, response);
+        handleApiError(error, response, environment);
       }
     })();
   });

@@ -5,5 +5,5 @@ export function getHealth(application: string, environment: string, now = new Da
 }
 
 export function getReadiness(): ReadyData {
-  return { status: "ready" };
+  return { status: "ready", dependencies: { database: "available" } };
 }

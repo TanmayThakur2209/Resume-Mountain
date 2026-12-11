@@ -1,4 +1,5 @@
 import type { AuthRole, AuthUser } from "../../shared/schemas/auth.ts";
+import type { AuditEventInput } from "../../shared/schemas/audit.ts";
 
 export interface AuthSession {
   sessionId: string;
@@ -17,8 +18,14 @@ export interface AuthProvider {
 
 export interface AuthSessionStore {
   get(tokenDigest: string): Promise<AuthSession | undefined>;
-  set(tokenDigest: string, session: AuthSession): Promise<void>;
-  delete(tokenDigest: string): Promise<void>;
+  set(tokenDigest: string, session: AuthSession, auditEvent?: AuditEventInput): Promise<void>;
+  delete(tokenDigest: string, auditEvent?: AuditEventInput): Promise<void>;
+  revokeAll?(tenantId: string, userId: string, auditEvent?: (session: AuthSession) => AuditEventInput): Promise<number>;
+  cleanupExpired?(before: Date, limit: number): Promise<number>;
+}
+
+export interface AuthIdentityRepository {
+  resolveIdentity(input: Pick<AuthUser, "userId" | "tenantId" | "email">): Promise<AuthUser | undefined>;
 }
 
 export interface TenantContext {
@@ -38,4 +45,8 @@ export interface ProjectMembership {
 
 export interface ProjectMembershipRepository {
   findMembership(input: { tenantId: string; projectId: string; userId: string }): Promise<ProjectMembership | undefined>;
+}
+
+export interface ProjectRoleGrantRepository {
+  canGrantRole(input: { tenantId: string; projectId: string; actorUserId: string; targetUserId: string }): Promise<boolean>;
 }
