@@ -44,7 +44,7 @@ export function Sidebar({ mobileOpen, onNavigate }: SidebarProps) {
       <nav aria-label="Primary navigation" className="flex flex-col gap-1">
         {navigationItems.map(({ label, to, icon: Icon }) => <NavLink end key={to} onClick={onNavigate} to={to}
           className={({ isActive }) => cn("flex min-h-[42px] items-center gap-[11px] rounded-[9px] border border-transparent px-2.5 text-sm text-[#70766c] transition-colors hover:bg-[#efeee7] hover:text-[#424b41]", isActive && "border-[#dce6d8] bg-sage-pale font-semibold text-[#49674e]")}>
-          <Icon aria-hidden="true" size={17} strokeWidth={1.8} /><span>{label}</span>{label === "AI Evaluation" && <span className="ml-auto flex size-[19px] items-center justify-center rounded-full bg-[#d7e2d3] font-mono text-xs text-[#4f6b53]">2</span>}
+          <Icon aria-hidden="true" size={17} strokeWidth={1.8} /><span>{label}</span>
         </NavLink>)}
       </nav>
       <div className="mt-auto">
