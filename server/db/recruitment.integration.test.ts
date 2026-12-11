@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,8 +16,11 @@ import { organizations } from "./schema/organizations.ts";
 import { users } from "./schema/users.ts";
 import { organizationMemberships } from "./schema/memberships.ts";
 import { applications as applicationRows } from "./schema/applications.ts";
+import { candidates } from "./schema/candidates.ts";
 import { candidateDuplicateSuggestions } from "./schema/recruitment.ts";
+import { documentProcessingJobs } from "./schema/application-data.ts";
 import type { AuthSession } from "../../server/auth/types.ts";
+import type { FileStorageProvider } from "../storage/types.ts";
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -51,11 +55,34 @@ test("public and private intake preserve application scope, human identity revie
       const firstSubmission = await applications.submitPublic(publicId, firstInput);
       const firstRetry = await applications.submitPublic(publicId, firstInput);
       assert.equal(firstRetry.alreadySubmitted, true, "the same submission can safely retry after a lost response");
+      const raceInput = { name: "Race Candidate", email: "race-candidate@example.test", phone: null, configurationVersion: publicJob.configurationVersion, idempotencyKey: randomUUID(), answers: [{ questionId: publicJob.questions[0]!.id, value: "Reliable systems work." }], resume: { filename: "race.pdf", mimeType: "application/pdf", base64: pdf } };
+      const raceBytes = Buffer.from(pdf, "base64");
+      const raceChecksum = createHash("sha256").update(JSON.stringify({ name: raceInput.name, email: raceInput.email, phone: null, answers: raceInput.answers, configurationVersion: raceInput.configurationVersion, resumeChecksum: createHash("sha256").update(raceBytes).digest("hex") })).digest("hex");
+      let raceStorageKey = ""; let raceCleanupCount = 0;
+      const raceStorage: FileStorageProvider = {
+        async put(file) {
+          const raceCandidateId = randomUUID();
+          await db.insert(candidates).values({ id: raceCandidateId, organizationId: tenantId, fullName: raceInput.name, email: raceInput.email, normalizedEmail: raceInput.email });
+          await db.insert(applicationRows).values({ organizationId: tenantId, projectId: publicProject.id, candidateId: raceCandidateId, source: "public_application", configurationVersion: raceInput.configurationVersion, idempotencyKey: raceInput.idempotencyKey, requestChecksum: raceChecksum });
+          const stored = await storage.put(file); raceStorageKey = stored.storageKey; return stored;
+        },
+        get: (key, checksum) => storage.get(key, checksum),
+        async delete(key) { raceCleanupCount++; return storage.delete(key); },
+        exists: (key) => storage.exists(key),
+        getMetadata: (key) => storage.getMetadata(key),
+      };
+      const racedSubmission = await new ApplicationService(raceStorage, db).submitPublic(publicId, raceInput);
+      assert.equal(racedSubmission.alreadySubmitted, true, "a matching idempotency row committed after the preflight read is recognized inside the serialized transaction");
+      assert.equal(raceCleanupCount, 1);
+      assert.equal(await storage.exists(raceStorageKey), false, "the duplicate resume object created before the transaction is compensated");
       await assert.rejects(applications.submitPublic(publicId, { ...firstInput, idempotencyKey: randomUUID() }), (error: unknown) => error instanceof ApiError && error.status === 409, "a second application from the same email to this project is not silently created");
       const [firstApplication] = await db.select().from(applicationRows).where(eq(applicationRows.publicReference, firstSubmission.confirmationReference));
       const firstDetail = await applications.details(session, firstApplication!.id);
       assert.equal(firstDetail.answers[0]?.questionText, "Why this role?");
       assert.equal(firstDetail.documents.length, 1);
+      const publicJobs = await db.select().from(documentProcessingJobs).where(eq(documentProcessingJobs.applicationId, firstApplication!.id));
+      assert.equal(publicJobs.length, 1, "a valid public application queues exactly one resume job, including on idempotent request retry");
+      assert.equal(publicJobs[0]?.status, "queued");
 
       const otherPublicProject = await projects.create(session, { name: "Public systems", recruitmentMode: "public" });
       await projects.update(session, otherPublicProject.id, { configuration: { ...otherPublicProject.configuration, jobTitle: "Systems Engineer", jobDescription: "Maintain systems." } });
@@ -71,7 +98,12 @@ test("public and private intake preserve application scope, human identity revie
 
       const privateProject = await projects.create(session, { name: "Private referral intake", recruitmentMode: "private" });
       const importSession = await applications.createImportSession(session, privateProject.id);
-      const staged = await applications.uploadImportFile(session, privateProject.id, importSession!.id, { uploadKey: randomUUID(), filename: "referral.pdf", mimeType: "application/pdf", base64: pdf });
+      const privateUploadKey = randomUUID();
+      const staged = await applications.uploadImportFile(session, privateProject.id, importSession!.id, { uploadKey: privateUploadKey, filename: "referral.pdf", mimeType: "application/pdf", base64: pdf });
+      const privateUploadRetry = await applications.uploadImportFile(session, privateProject.id, importSession!.id, { uploadKey: privateUploadKey, filename: "referral.pdf", mimeType: "application/pdf", base64: pdf });
+      assert.equal(privateUploadRetry.id, staged!.id, "a retry with the same key and bytes reuses the staged record");
+      await assert.rejects(applications.uploadImportFile(session, privateProject.id, importSession!.id, { uploadKey: privateUploadKey, filename: "referral.pdf", mimeType: "application/pdf", base64: Buffer.from("%PDF-1.4\nDifferent contents\n%%EOF").toString("base64") }), (error: unknown) => error instanceof ApiError && error.status === 409, "an upload key cannot silently alias changed file bytes");
+      assert.equal((await db.select().from(documentProcessingJobs).where(eq(documentProcessingJobs.organizationId, tenantId))).length, 2, "unconfirmed private files are not processed");
       await applications.updateImportRecord(session, privateProject.id, importSession!.id, staged!.id, { candidateName: "Alex Candidate", candidateEmail: email, existingCandidateId: firstApplication.candidateId, sourceInformation: "Referral", managerNotes: "Manager-only context." });
       const review = await applications.getImportSession(session, privateProject.id, importSession!.id);
       const confirmed = await applications.confirmImport(session, privateProject.id, importSession!.id, { recordIds: [staged!.id] });
@@ -81,6 +113,8 @@ test("public and private intake preserve application scope, human identity revie
       assert.equal(privateDetail.candidateId, firstApplication.candidateId);
       assert.equal(privateDetail.notes[0]?.body, "Manager-only context.");
       assert.equal(privateDetail.documents.length, 1);
+      const privateJobs = await db.select().from(documentProcessingJobs).where(eq(documentProcessingJobs.applicationId, privateApplicationId));
+      assert.equal(privateJobs.length, 1, "manager confirmation queues the private resume through the same pipeline");
       assert.equal(review.records.length, 1);
 
       const sharedCandidateApplications = await db.select().from(applicationRows).where(eq(applicationRows.candidateId, firstApplication!.candidateId));

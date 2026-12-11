@@ -92,6 +92,10 @@ export function createApiClient({
     return request<TData>(path, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, options.signal);
   }
 
+  function put<TData, TBody = unknown>(path: string, body: TBody, options: { signal?: AbortSignal } = {}): Promise<TData> {
+    return request<TData>(path, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, options.signal);
+  }
+
   function remove<TData>(path: string, options: { signal?: AbortSignal } = {}): Promise<TData> {
     return request<TData>(path, { method: "DELETE" }, options.signal);
   }
@@ -127,7 +131,7 @@ export function createApiClient({
     }).finally(() => cleanup());
   }
 
-  return { get, post, patch, delete: remove, postWithProgress };
+  return { get, post, put, patch, delete: remove, postWithProgress };
 }
 
 export const apiClient = createApiClient();

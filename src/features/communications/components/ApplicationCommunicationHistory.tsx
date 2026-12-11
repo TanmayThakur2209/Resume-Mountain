@@ -1,0 +1,12 @@
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+import { Mail } from "lucide-react";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { StatusBadge } from "@/components/shared/StatusBadge";
+import { recruitmentApi, type Communication } from "@/lib/api/recruitment";
+
+export function ApplicationCommunicationHistory({ applicationId, projectId }: { applicationId: string; projectId: string }) {
+  const [items, setItems] = useState<Communication[]>([]); const [error, setError] = useState("");
+  useEffect(() => { void recruitmentApi.applicationCommunications(applicationId).then(setItems).catch(e => setError(e instanceof Error ? e.message : "Could not load communication history.")); }, [applicationId]);
+  return <Card className="rounded-2xl border-line bg-[#fbfaf6]"><CardHeader><div className="flex items-center justify-between gap-2"><h2 className="m-0 text-lg font-semibold">Candidate communications</h2><Link className="text-sm underline" to={`/communications?projectId=${projectId}&applicationId=${applicationId}`}>Compose email</Link></div><p className="m-0 text-sm text-muted-foreground">Manager-authored drafts and delivery outcomes for this application.</p></CardHeader><CardContent className="space-y-3">{error && <p role="alert" className="text-sm text-red-700">{error}</p>}{items.length ? items.map(item => <article key={item.id} className="rounded-xl border border-line bg-white p-3"><div className="flex items-start justify-between gap-2"><div className="min-w-0"><p className="m-0 truncate font-medium">{item.subject}</p><p className="mb-0 mt-1 text-xs text-muted-foreground">To {item.recipientEmail} · updated {new Date(item.updatedAt).toLocaleString()}</p></div><StatusBadge status={item.status} /></div><p className="mb-0 mt-3 whitespace-pre-wrap text-sm">{item.body}</p>{item.status === "sent" && <p className="mb-0 mt-2 text-xs text-muted-foreground">Sent {item.sentAt ? new Date(item.sentAt).toLocaleString() : ""} by {item.senderEmail || item.sentByUserId}</p>}{item.status === "simulated" && <p className="mb-0 mt-2 flex items-center gap-1 text-xs text-amber-800"><Mail size={13} /> Simulated locally; no email was sent.</p>}{item.deliveryErrorCode && <p className="mb-0 mt-2 text-xs text-red-700">Delivery error: {item.deliveryErrorCode}</p>}</article>) : <p className="m-0 text-sm text-muted-foreground">No email drafts or delivery records for this application.</p>}</CardContent></Card>;
+}

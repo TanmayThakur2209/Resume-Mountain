@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "application_profile_snapshots_job_uq" ON "application_profile_snapshots" USING btree ("organization_id","application_id","processing_job_id") WHERE "application_profile_snapshots"."processing_job_id" is not null;

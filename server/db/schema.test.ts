@@ -33,6 +33,8 @@ test("core recruitment schema enforces identity, membership and tenant constrain
   const documentA2 = randomUUID();
   const snapshotA1v1 = randomUUID();
   const snapshotA1v2 = randomUUID();
+  const processingJobA1 = randomUUID();
+  const processingPageA1 = randomUUID();
   const fixtureOrganizations = [organizationA, organizationB];
 
   try {
@@ -154,6 +156,10 @@ test("core recruitment schema enforces identity, membership and tenant constrain
       (error: unknown) => postgresErrorCode(error, "23503", "application_documents_application_fk"),
       "a document cannot reference an application from another tenant",
     );
+    await pool.query("INSERT INTO document_processing_jobs (id, organization_id, project_id, application_id, document_id, requested_by_user_id, idempotency_key, pipeline_version, status, stage) VALUES ($1, $2, $3, $4, $5, $6, $7, 'resume-pipeline-test', 'completed', 'completed')", [processingJobA1, organizationA, projectA1, applicationA1, documentA1, ownerA, `test:${processingJobA1}`]);
+    await pool.query("INSERT INTO document_processing_pages (id, organization_id, project_id, application_id, document_id, processing_job_id, attempt_number, page_number, status, extraction_method, original_text, normalized_text) VALUES ($1, $2, $3, $4, $5, $6, 1, 1, 'digital_text', 'pdf_text', 'Synthetic source', 'Synthetic source')", [processingPageA1, organizationA, projectA1, applicationA1, documentA1, processingJobA1]);
+    await assert.rejects(pool.query("UPDATE document_processing_pages SET normalized_text = 'changed' WHERE id = $1", [processingPageA1]), (error: unknown) => postgresErrorCode(error, "55000"), "page extraction rows are immutable");
+    await assert.rejects(pool.query("INSERT INTO document_processing_jobs (organization_id, project_id, application_id, document_id, idempotency_key, pipeline_version) VALUES ($1, $2, $3, $4, $5, 'test')", [organizationA, projectA2, applicationA1, documentA1, `wrong:${processingJobA1}`]), (error: unknown) => postgresErrorCode(error, "23503"), "processing job cannot cross application projects");
     await pool.query("INSERT INTO application_answers (organization_id, project_id, application_id, question_id, question_text_snapshot, question_type_snapshot, answer_value) VALUES ($1, $2, $3, $4, 'Why this role?', 'short_text', $5::jsonb)", [organizationA, projectA1, applicationA1, questionA1, JSON.stringify("First application answer")]);
     await assert.rejects(
       pool.query("INSERT INTO application_answers (organization_id, project_id, application_id, question_id, question_text_snapshot, question_type_snapshot, answer_value) VALUES ($1, $2, $3, $4, 'Why this role?', 'short_text', $5::jsonb)", [organizationA, projectA1, applicationA1, questionA1, JSON.stringify("")]),
@@ -171,7 +177,9 @@ test("core recruitment schema enforces identity, membership and tenant constrain
     assert.equal(preservedAnswer.rows[0]?.answer_value, "First application answer");
 
     const profileData = { schemaVersion: 1, extractedClaims: [], verifiedFacts: [], inferences: [], missingEvidence: [], uncertainty: [] };
-    await pool.query("INSERT INTO application_profile_snapshots (id, organization_id, application_id, version, profile_data, created_by_user_id) VALUES ($1, $2, $3, 1, $4, $5), ($6, $2, $3, 2, $4, $5)", [snapshotA1v1, organizationA, applicationA1, profileData, ownerA, snapshotA1v2]);
+    await pool.query("INSERT INTO application_profile_snapshots (id, organization_id, application_id, version, profile_data, created_by_user_id, processing_job_id, pipeline_version) VALUES ($1, $2, $3, 1, $4, $5, $6, 'resume-pipeline-test')", [snapshotA1v1, organizationA, applicationA1, profileData, ownerA, processingJobA1]);
+    await pool.query("INSERT INTO application_profile_snapshots (id, organization_id, application_id, version, profile_data, created_by_user_id) VALUES ($1, $2, $3, 2, $4, $5)", [snapshotA1v2, organizationA, applicationA1, profileData, ownerA]);
+    await assert.rejects(pool.query("INSERT INTO application_profile_snapshots (organization_id, application_id, version, profile_data, processing_job_id) VALUES ($1, $2, 3, $3::jsonb, $4)", [organizationA, applicationA1, JSON.stringify(profileData), processingJobA1]), (error: unknown) => postgresErrorCode(error, "23505", "application_profile_snapshots_job_uq"), "one processing job cannot create duplicate profile snapshots");
     await assert.rejects(
       pool.query("INSERT INTO application_profile_snapshots (organization_id, application_id, version, profile_data) VALUES ($1, $2, 1, $3::jsonb)", [organizationA, applicationA1, JSON.stringify(profileData)]),
       (error: unknown) => postgresErrorCode(error, "23505", "application_profile_snapshots_version_uq"),
@@ -239,6 +247,8 @@ test("core recruitment schema enforces identity, membership and tenant constrain
   } finally {
     await pool.query("DELETE FROM application_profile_snapshot_documents WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM application_profile_snapshots WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
+    await pool.query("DELETE FROM document_processing_pages WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
+    await pool.query("DELETE FROM document_processing_jobs WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM application_answers WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM application_documents WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);
     await pool.query("DELETE FROM application_questions WHERE organization_id = ANY($1::uuid[])", [fixtureOrganizations]);

@@ -1,4 +1,4 @@
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 import type { ProjectMembershipRepository, ProjectRoleGrantRepository } from "../../auth/types.ts";
 import { getDatabase } from "../client.ts";
@@ -27,6 +27,7 @@ export class PostgresProjectMembershipRepository implements ProjectMembershipRep
       .where(and(
         eq(projectMemberships.organizationId, input.tenantId),
         eq(projectMemberships.projectId, input.projectId),
+        isNull(recruitmentProjects.deletedAt),
         eq(projectMemberships.userId, input.userId),
         eq(projectMemberships.status, "active"),
         eq(organizationMemberships.status, "active"),
@@ -55,6 +56,7 @@ export class PostgresProjectMembershipRepository implements ProjectMembershipRep
       .innerJoin(targetUser, eq(targetUser.id, targetMembership.userId))
       .where(and(
         eq(actorMembership.organizationId, input.tenantId),
+        isNull(recruitmentProjects.deletedAt),
         eq(actorMembership.userId, input.actorUserId),
         eq(actorMembership.status, "active"),
         eq(organizations.status, "active"),

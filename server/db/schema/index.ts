@@ -9,3 +9,7 @@ export * from "./applications.ts";
 export * from "./application-data.ts";
 export * from "./recruitment.ts";
 export * from "./persistence.ts";
+export * from "./evaluations.ts";
+export * from "./shortlists.ts";
+export * from "./interviews.ts";
+export * from "./communications.ts";

@@ -1,35 +1,59 @@
-import { useMemo, useState } from "react";
-import { AlertCircle, BookOpenCheck, ShieldCheck } from "lucide-react";
-import { Card, CardContent } from "@/components/ui/card";
-import { EmptyState } from "@/components/shared/EmptyState";
-import { FilterControls } from "@/components/shared/FilterControls";
-import { MockDataNotice } from "@/components/shared/MockDataNotice";
-import { DataTable, type DataColumn } from "@/components/shared/DataTable";
+import { useEffect, useMemo, useState } from "react";
+import { Activity, AlertCircle, Download, FileCheck2, Search, ShieldAlert } from "lucide-react";
 import { PageHeader } from "@/components/shared/PageHeader";
-import { SearchInput } from "@/components/shared/SearchInput";
-import { auditEvents, type AuditRecord } from "@/features/mock-data";
-
-const columns: DataColumn<AuditRecord>[] = [
-  { header: "Event", cell: (row) => <div><div className="font-medium text-[#3f493d]">{row.event}</div><div className="mt-1 text-xs text-[#81877d]">{row.detail}</div></div> },
-  { header: "Actor", cell: (row) => row.actor },
-  { header: "Project", cell: (row) => row.project },
-  { header: "Date", cell: (row) => row.date },
-];
+import { EmptyState } from "@/components/shared/EmptyState";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
+import { recruitmentApi, type AuditHistoryEvent, type FairnessSummary, type Project } from "@/lib/api/recruitment";
+import { auditEventTypes } from "../../../../shared/schemas/audit";
 
 export function FairnessPage() {
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [projectId, setProjectId] = useState("");
+  const [summary, setSummary] = useState<FairnessSummary>();
+  const [events, setEvents] = useState<AuditHistoryEvent[]>([]);
+  const [total, setTotal] = useState(0);
   const [query, setQuery] = useState("");
-  const [project, setProject] = useState("All projects");
-  const rows = useMemo(() => auditEvents.filter((event) => `${event.event} ${event.actor} ${event.project}`.toLowerCase().includes(query.trim().toLowerCase()) && (project === "All projects" || event.project === project)), [query, project]);
-  const projects = ["All projects", ...new Set(auditEvents.map((event) => event.project))];
+  const [eventType, setEventType] = useState("");
+  const [from, setFrom] = useState("");
+  const [to, setTo] = useState("");
+  const [page, setPage] = useState(1);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const pageSize = 25;
+
+  useEffect(() => { void recruitmentApi.projects().then((result) => { setProjects(result.items); setProjectId(result.items[0]?.id ?? ""); }).catch((e: unknown) => setError(e instanceof Error ? e.message : "Could not load projects.")); }, []);
+  const filters = useMemo(() => { const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) }); if (query.trim()) params.set("query", query.trim()); if (eventType) params.set("eventType", eventType); if (from) params.set("from", `${from}T00:00:00.000Z`); if (to) params.set("to", `${to}T23:59:59.999Z`); return params; }, [page, query, eventType, from, to]);
+  useEffect(() => {
+    if (!projectId) { setLoading(false); return; }
+    let active = true; setLoading(true); setError("");
+    void Promise.all([recruitmentApi.fairnessSummary(projectId), recruitmentApi.projectAudit(projectId, filters)]).then(([nextSummary, audit]) => { if (!active) return; setSummary(nextSummary); setEvents(audit.events); setTotal(audit.total); }).catch((e: unknown) => { if (active) setError(e instanceof Error ? e.message : "Could not load project fairness and audit data."); }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [projectId, filters]);
+
+  function exportReport() { if (projectId) window.location.assign(recruitmentApi.projectAuditExportUrl(projectId, filters)); }
+  const metrics = summary ? [
+    { label: "Evaluation runs", value: summary.evaluationActivity.runCount, detail: `${summary.evaluationActivity.batchCount} batches · ${summary.evaluationActivity.itemCounts.pending} pending`, icon: Activity },
+    { label: "Evidence references", value: summary.evidenceCoverage.percentWithEvidenceReferences === null ? "—" : `${summary.evidenceCoverage.percentWithEvidenceReferences}%`, detail: `${summary.evidenceCoverage.evidenced} of ${summary.evidenceCoverage.total} findings linked`, icon: FileCheck2 },
+    { label: "Missing findings", value: summary.evidenceCoverage.missing, detail: "Missing information is shown, not treated as a negative score.", icon: AlertCircle },
+  ] : [];
   return <>
-    <PageHeader title="Fairness & audit" description="Review evidence quality, missing information, and the history of manager-controlled activity." />
-    <MockDataNotice>All indicators and audit entries on this page are illustrative sample data. They are not real fairness assessments, legal compliance findings, or a production audit trail.</MockDataNotice>
-    <div className="mb-7 grid gap-4 md:grid-cols-3">
-      {[{ title: "Evidence coverage", value: "82%", description: "Illustrative source references present", icon: BookOpenCheck, tone: "bg-sage-pale text-sage-deep" }, { title: "Missing information", value: "14", description: "Sample profiles with incomplete fields", icon: AlertCircle, tone: "bg-[#f3eee4] text-[#8a7755]" }, { title: "Review controls", value: "Illustrative", description: "Fairness checks are not connected", icon: ShieldCheck, tone: "bg-[#f1ebdf] text-[#806f4f]" }].map(({ title, value, description, icon: Icon, tone }) => <Card className="gap-0 rounded-2xl border-line bg-[#fbfaf6] py-0" key={title}><CardContent className="flex items-start gap-4 p-5"><span className={`flex size-11 shrink-0 items-center justify-center rounded-xl ${tone}`}><Icon size={21} /></span><div><h2 className="mb-1 mt-0 text-base font-semibold text-[#41493e]">{title}</h2><div className="text-2xl font-semibold text-[#3d453b]">{value}</div><p className="mb-0 mt-1 text-sm leading-5 text-[#747a70]">{description}</p></div></CardContent></Card>)}
-    </div>
-    <section className="mb-8 rounded-2xl border border-[#dce5d8] bg-[#f3f6f0] p-5 sm:p-6"><h2 className="mb-2 mt-0 text-lg font-semibold text-[#3d453b]">What this workspace is designed to support</h2><ul className="mb-0 mt-0 grid gap-2 pl-5 text-sm leading-6 text-[#5f6b5b] sm:grid-cols-2"><li>Use consistent, job-related selection criteria.</li><li>Keep source evidence and missing information visible.</li><li>Keep protected attributes out of scoring.</li><li>Leave decisions and candidate contact to authorized people.</li></ul><p className="mb-0 mt-4 text-xs leading-5 text-[#747a70]">These are product principles, not a claim that fairness checks have been implemented or validated.</p></section>
-    <section><div className="mb-4 flex flex-col justify-between gap-4 md:flex-row md:items-end"><div><h2 className="m-0 text-xl font-semibold text-[#3d453b]">Sample audit history</h2><p className="mb-0 mt-1 text-sm text-[#747a70]">Illustrative events only. Real audit history is not connected.</p></div><div className="grid gap-3 sm:grid-cols-[minmax(220px,1fr)_230px]"><SearchInput label="Search audit events" onChange={setQuery} placeholder="Search event or actor" value={query} /><FilterControls label="Project" onChange={setProject} options={projects.map((value) => ({ label: value, value }))} value={project} /></div></div>
-      {rows.length ? <DataTable columns={columns} getRowKey={(row) => row.id} rows={rows} /> : <EmptyState title="No matching events" description="Try a different event, actor, or project." />}
-    </section>
+    <PageHeader title="Fairness & audit" description="Review project evaluation evidence and append-only activity records. Indicators are descriptive and advisory." />
+    {error && <p role="alert" className="mb-4 rounded-xl border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</p>}
+    <Card className="mb-5 rounded-2xl border-line bg-[#fbfaf6]"><CardContent className="flex flex-wrap items-center gap-3 p-4"><label className="grid min-w-64 gap-1 text-sm font-medium">Recruitment project<select className="h-11 rounded-lg border border-line bg-white px-3" value={projectId} onChange={(e) => { setProjectId(e.target.value); setPage(1); }}><option value="">Select project</option>{projects.map((project) => <option key={project.id} value={project.id}>{project.name}</option>)}</select></label><div className="ml-auto flex items-center gap-2"><span className="text-xs text-muted-foreground">Project-scoped records</span><Button variant="outline" disabled={!projectId || loading} onClick={exportReport}><Download size={16} />Export audit CSV</Button></div></CardContent></Card>
+    {!projects.length && !loading ? <EmptyState title="No accessible projects" description="A project must exist and be available to your account before its fairness and audit information can be reviewed." /> : null}
+    {loading && <p role="status" className="py-8 text-center text-sm text-muted-foreground">Loading project records…</p>}
+    {!loading && summary && <>
+      <div className="mb-6 grid gap-4 md:grid-cols-3">{metrics.map(({ label, value, detail, icon: Icon }) => <Card key={label} className="rounded-2xl border-line bg-[#fbfaf6]"><CardContent className="flex gap-3 p-5"><span className="flex size-10 items-center justify-center rounded-xl bg-sage-pale text-sage-deep"><Icon size={19} /></span><div><p className="m-0 text-sm text-muted-foreground">{label}</p><p className="mb-1 mt-1 text-2xl font-semibold">{value}</p><p className="m-0 text-xs leading-5 text-muted-foreground">{detail}</p></div></CardContent></Card>)}</div>
+      <div className="mb-6 grid gap-5 xl:grid-cols-2">
+        <Card className="rounded-2xl border-line bg-[#fbfaf6]"><CardHeader><h2 className="m-0 flex items-center gap-2 text-lg font-semibold"><ShieldAlert size={18} />Criteria for manager review</h2><p className="m-0 text-sm text-muted-foreground">Review the current criteria for job relevance before starting an evaluation batch. Rubric {summary.criteriaReview.rubricVersion ?? "not configured"}.</p></CardHeader><CardContent className="space-y-3">{summary.criteriaReview.flags.length ? summary.criteriaReview.flags.map((flag, index) => <div key={`${flag.criterionId}-${index}`} className="rounded-xl border border-[#e6dfce] bg-[#f8f5ec] p-3"><p className="m-0 font-medium">{flag.name}</p><p className="mb-0 mt-1 text-sm text-muted-foreground">{flag.reason}</p></div>) : <p className="m-0 text-sm text-muted-foreground">No configured advisory patterns were matched. This is not an assurance that the rubric is fair or job-related; review criteria in context.</p>}{summary.criteriaReview.criteria.map((criterion) => <div className="rounded-xl border border-line bg-white p-3" key={criterion.id}><div className="flex flex-wrap justify-between gap-2"><p className="m-0 font-medium">{criterion.name}</p><span className="font-mono text-xs text-muted-foreground">{criterion.qualification} · {criterion.weight}%</span></div><p className="mb-0 mt-1 text-sm text-muted-foreground">{criterion.description}</p></div>)}<p className="m-0 border-t border-line pt-3 text-xs leading-5 text-muted-foreground">{summary.criteriaReview.guidance}</p></CardContent></Card>
+        <Card className="rounded-2xl border-line bg-[#fbfaf6]"><CardHeader><h2 className="m-0 text-lg font-semibold">Evaluation consistency indicators</h2><p className="m-0 text-sm text-muted-foreground">{summary.consistency.basis}</p></CardHeader><CardContent className="space-y-4">{summary.consistency.rubricGroups.length ? summary.consistency.rubricGroups.flatMap((group) => group.criteria.map((criterion) => <div className="rounded-xl border border-line bg-white p-3" key={`${group.rubricVersion}-${criterion.criterionId}`}><div className="flex flex-wrap justify-between gap-2"><p className="m-0 font-medium">Rubric v{group.rubricVersion} · {criterion.criterionId.slice(0, 8)}</p><span className="font-mono text-xs text-muted-foreground">{criterion.applicationCount} apps · {criterion.evidenceLinkedCount} linked findings</span></div><p className="mb-2 mt-1 text-sm text-muted-foreground">Score range: {criterion.scoreRange ? `${criterion.scoreRange.min}–${criterion.scoreRange.max}` : "not scored"} · {criterion.scoredCount} scored</p>{criterion.examples.slice(0, 3).map((example) => <p key={example.runId} className="mb-1 mt-0 text-xs leading-5 text-muted-foreground">App {example.applicationId.slice(0, 8)} · {example.evidenceStatus} · {example.evidenceIds.length} evidence refs · {example.explanation || "No reviewer explanation recorded."}</p>)}</div>)) : <p className="m-0 text-sm text-muted-foreground">Consistency comparisons appear when multiple saved evaluation runs use the same rubric version.</p>}</CardContent></Card>
+      </div>
+      <Card className="mb-6 rounded-2xl border-line bg-[#fbfaf6]"><CardHeader><h2 className="m-0 text-lg font-semibold">Evaluation activity & information coverage</h2><p className="m-0 text-sm text-muted-foreground">Data comes from the selected project’s application, profile, batch, and immutable run snapshots.</p></CardHeader><CardContent className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"><Stat label="Applications with resume" value={summary.missingInformation.applicationsWithResume} /><Stat label="Applications with profile" value={summary.missingInformation.applicationsWithProfile} /><Stat label="Completed items" value={summary.evaluationActivity.itemCounts.completed} /><Stat label="Failed / retryable" value={summary.evaluationActivity.itemCounts.failed} />{summary.evaluationActivity.batches.map((batch) => <div key={batch.id} className="rounded-xl border border-line bg-white p-3"><p className="m-0 font-mono text-xs text-muted-foreground">BATCH · {batch.id.slice(0, 8)}</p><p className="mb-1 mt-2 font-medium">{batch.status.replaceAll("_", " ")}</p><p className="m-0 text-xs text-muted-foreground">Rubric v{batch.rubricVersion} · {batch.selectedCount} applications · {new Date(batch.createdAt).toLocaleString()}</p></div>)}</CardContent></Card>
+      <Card className="rounded-2xl border-line bg-[#fbfaf6]"><CardHeader><div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="m-0 text-lg font-semibold">Project audit history</h2><p className="m-0 mt-1 text-sm text-muted-foreground">{total} matching append-only events · records from other projects are excluded.</p></div><div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4"><label className="relative"><Search className="absolute left-3 top-3 text-muted-foreground" size={16} /><span className="sr-only">Search events</span><input className="h-10 w-full rounded-lg border border-line bg-white pl-9 pr-3 text-sm" placeholder="Event or resource" value={query} onChange={(e) => { setQuery(e.target.value); setPage(1); }} /></label><select aria-label="Event type" className="h-10 rounded-lg border border-line bg-white px-2 text-sm" value={eventType} onChange={(e) => { setEventType(e.target.value); setPage(1); }}><option value="">All event types</option>{auditEventTypes.map((type) => <option key={type}>{type}</option>)}</select><input aria-label="From date" type="date" className="h-10 rounded-lg border border-line bg-white px-2 text-sm" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /><input aria-label="To date" type="date" className="h-10 rounded-lg border border-line bg-white px-2 text-sm" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></div></div></CardHeader><CardContent className="space-y-2">{events.length ? events.map((event) => <AuditRow key={event.id} event={event} />) : <EmptyState title="No matching audit events" description="Adjust the project or filters to review other recorded activity." />}<div className="flex items-center justify-between border-t border-line pt-3 text-sm"><span>Page {page} · {total} events</span><div className="flex gap-2"><Button variant="outline" size="sm" disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>Previous</Button><Button variant="outline" size="sm" disabled={page * pageSize >= total} onClick={() => setPage((value) => value + 1)}>Next</Button></div></div></CardContent></Card>
+    </>}
   </>;
 }
+
+function Stat({ label, value }: { label: string; value: number }) { return <div className="rounded-xl border border-line bg-white p-3"><p className="m-0 text-xs text-muted-foreground">{label}</p><p className="mb-0 mt-1 text-xl font-semibold">{value}</p></div>; }
+function AuditRow({ event }: { event: AuditHistoryEvent }) { return <div className="grid gap-1 rounded-xl border border-line bg-white p-3 sm:grid-cols-[minmax(180px,1fr)_minmax(120px,0.6fr)_minmax(120px,0.7fr)] sm:items-center"><div><p className="m-0 font-medium">{event.eventType.replaceAll(".", " · ")}</p><p className="m-0 mt-1 text-xs text-muted-foreground">{event.resourceType} · {event.resourceId?.slice(0, 10) ?? "—"}</p></div><p className="m-0 text-xs text-muted-foreground">{event.actorType}{event.actorUserId ? ` · ${event.actorUserId.slice(0, 8)}` : ""}</p><time className="text-xs text-muted-foreground" dateTime={event.occurredAt}>{new Date(event.occurredAt).toLocaleString()}</time></div>; }

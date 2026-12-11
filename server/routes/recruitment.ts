@@ -9,11 +9,25 @@ import { requireSameOriginRequest } from "../middleware/csrf.ts";
 import { enforcePublicSubmissionRateLimit } from "../middleware/public-rate-limit.ts";
 import type { ProjectService } from "../services/projects.ts";
 import type { ApplicationService } from "../services/applications.ts";
+import type { DocumentProcessingService } from "../services/document-processing.ts";
+import type { EvaluationService } from "../services/evaluations.ts";
+import type { ShortlistService } from "../services/shortlists.ts";
+import type { InterviewService } from "../services/interviews.ts";
+import type { CommunicationService } from "../services/communications.ts";
+import type { FairnessAuditService } from "../services/fairness-audit.ts";
+import { processingRetrySchema } from "../../shared/schemas/document-processing.ts";
+import { saveEvaluationRubricSchema, startEvaluationBatchSchema } from "../../shared/schemas/evaluation.ts";
 
 export interface RecruitmentRouteOptions {
   authService: AuthService;
   projectService: ProjectService;
   applicationService: ApplicationService;
+  documentProcessingService?: DocumentProcessingService;
+  evaluationService?: EvaluationService;
+  shortlistService?: ShortlistService;
+  interviewService?: InterviewService;
+  communicationService?: CommunicationService;
+  fairnessAuditService?: FairnessAuditService;
   expectedOrigin: string;
 }
 
@@ -54,7 +68,7 @@ function statusFor(method: string): number { return method === "POST" ? 201 : 20
 export async function handleRecruitmentRoute(request: IncomingMessage, response: ServerResponse, options: RecruitmentRouteOptions): Promise<boolean> {
   const url = new URL(request.url ?? "/", "http://localhost");
   const path = url.pathname;
-  if (!path.startsWith("/api/projects") && !path.startsWith("/api/applications") && !path.startsWith("/api/public/jobs") && !path.startsWith("/api/candidate-duplicate-suggestions") && path !== "/api/recruitment/summary") return false;
+  if (!path.startsWith("/api/projects") && !path.startsWith("/api/applications") && !path.startsWith("/api/interviews") && !path.startsWith("/api/communications") && !path.startsWith("/api/evaluation-batches") && !path.startsWith("/api/public/jobs") && !path.startsWith("/api/candidate-duplicate-suggestions") && path !== "/api/recruitment/summary" && path !== "/api/shortlist") return false;
   if (path.startsWith("/api/public/jobs/")) {
     const pieces = path.split("/").filter(Boolean);
     const publicId = parseId(pieces[3]);
@@ -72,10 +86,43 @@ export async function handleRecruitmentRoute(request: IncomingMessage, response:
   }
 
   const session = await requireAuthenticatedUser(request, options.authService, AUTH_COOKIE_NAME);
-  if (request.method === "POST" || request.method === "PATCH" || request.method === "DELETE") requireSameOriginRequest(request, options.expectedOrigin);
+  if (request.method === "POST" || request.method === "PATCH" || request.method === "PUT" || request.method === "DELETE") requireSameOriginRequest(request, options.expectedOrigin);
   const segments = path.split("/").filter(Boolean);
 
+  if (options.evaluationService && segments[0] === "api" && segments[1] === "evaluation-batches" && segments[2]) {
+    const batchId = parseId(segments[2]);
+    if (segments.length === 3 && request.method === "GET") { sendJson(response, 200, await options.evaluationService.batch(session, batchId)); return true; }
+    if (segments.length === 4 && segments[3] === "retry" && request.method === "POST") { sendJson(response, 200, await options.evaluationService.retryBatch(session, batchId)); return true; }
+  }
+
   if (path === "/api/recruitment/summary" && request.method === "GET") { sendJson(response, 200, await options.projectService.dashboardSummary(session)); return true; }
+
+  if (options.shortlistService && path === "/api/shortlist" && request.method === "GET") {
+    const projectId = parseId(url.searchParams.get("projectId") ?? undefined);
+    sendJson(response, 200, await options.shortlistService.list(session, projectId));
+    return true;
+  }
+
+  if (options.interviewService && segments[0] === "api" && segments[1] === "interviews" && segments[2]) {
+    const interviewId = parseId(segments[2]);
+    if (segments.length === 4 && segments[3] === "feedback-history" && request.method === "GET") { sendJson(response, 200, await options.interviewService.feedbackHistory(session, interviewId)); return true; }
+    if (segments.length === 3 && request.method === "PUT") { sendJson(response, 200, await options.interviewService.updateSchedule(session, interviewId, await readJsonBody(request, 32 * 1024))); return true; }
+    if (segments.length === 4 && segments[3] === "complete" && request.method === "POST") { sendJson(response, 200, await options.interviewService.complete(session, interviewId)); return true; }
+    if (segments.length === 4 && segments[3] === "cancel" && request.method === "POST") { sendJson(response, 200, await options.interviewService.cancel(session, interviewId)); return true; }
+    if (segments.length === 4 && segments[3] === "feedback" && request.method === "PUT") { sendJson(response, 201, await options.interviewService.saveFeedback(session, interviewId, await readJsonBody(request, 64 * 1024))); return true; }
+  }
+
+  if (options.communicationService && path === "/api/communications" && request.method === "GET") {
+    const projectId = parseId(url.searchParams.get("projectId") ?? undefined);
+    sendJson(response, 200, await options.communicationService.listProject(session, projectId));
+    return true;
+  }
+  if (options.communicationService && segments[0] === "api" && segments[1] === "communications" && segments[2]) {
+    const communicationId = parseId(segments[2]);
+    if (segments.length === 4 && segments[3] === "preview" && request.method === "GET") { sendJson(response, 200, await options.communicationService.preview(session, communicationId)); return true; }
+    if (segments.length === 3 && request.method === "PUT") { sendJson(response, 200, await options.communicationService.updateDraft(session, communicationId, await readJsonBody(request, 64 * 1024))); return true; }
+    if (segments.length === 4 && segments[3] === "approve-send" && request.method === "POST") { sendJson(response, 200, await options.communicationService.approveAndSend(session, communicationId, await readJsonBody(request, 16 * 1024))); return true; }
+  }
 
   if (path === "/api/projects" && request.method === "GET") {
     sendJson(response, 200, await options.projectService.list(session, queryObject(url)));
@@ -87,6 +134,24 @@ export async function handleRecruitmentRoute(request: IncomingMessage, response:
   }
   if (segments[0] === "api" && segments[1] === "projects" && segments[2]) {
     const projectId = parseId(segments[2]);
+    if (segments.length === 3 && request.method === "DELETE") { sendJson(response, 200, await options.projectService.delete(session, projectId)); return true; }
+    if (options.fairnessAuditService && segments.length === 4 && segments[3] === "fairness" && request.method === "GET") { sendJson(response, 200, await options.fairnessAuditService.summary(session, projectId)); return true; }
+    if (options.fairnessAuditService && segments.length === 5 && segments[3] === "audit" && segments[4] === "export" && request.method === "GET") {
+      const query = { page: url.searchParams.has("page") ? Number(url.searchParams.get("page")) : 1, pageSize: url.searchParams.has("pageSize") ? Number(url.searchParams.get("pageSize")) : 50, eventType: url.searchParams.get("eventType") ?? undefined, actorUserId: url.searchParams.get("actorUserId") ?? undefined, from: url.searchParams.get("from") ?? undefined, to: url.searchParams.get("to") ?? undefined, query: url.searchParams.get("query") ?? undefined };
+      const csv = await options.fairnessAuditService.exportAudit(session, projectId, query);
+      response.writeHead(200, { "content-type": "text/csv; charset=utf-8", "content-disposition": `attachment; filename="resume-mountain-audit-${projectId}.csv"`, "cache-control": "no-store" }); response.end(csv); return true;
+    }
+    if (options.fairnessAuditService && segments.length === 4 && segments[3] === "audit" && request.method === "GET") {
+      const query = { page: url.searchParams.has("page") ? Number(url.searchParams.get("page")) : 1, pageSize: url.searchParams.has("pageSize") ? Number(url.searchParams.get("pageSize")) : 50, eventType: url.searchParams.get("eventType") ?? undefined, actorUserId: url.searchParams.get("actorUserId") ?? undefined, from: url.searchParams.get("from") ?? undefined, to: url.searchParams.get("to") ?? undefined, query: url.searchParams.get("query") ?? undefined };
+      sendJson(response, 200, await options.fairnessAuditService.audit(session, projectId, query)); return true;
+    }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluation-rubric" && request.method === "GET") { sendJson(response, 200, await options.evaluationService.rubric(session, projectId)); return true; }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluation-rubric" && request.method === "PUT") { sendJson(response, 200, await options.evaluationService.saveRubric(session, projectId, saveEvaluationRubricSchema.parse(await readJsonBody(request, 256 * 1024)))); return true; }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluation-candidates" && request.method === "GET") { sendJson(response, 200, await options.evaluationService.candidates(session, projectId)); return true; }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluation-batches" && request.method === "GET") { sendJson(response, 200, await options.evaluationService.listBatches(session, projectId)); return true; }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluation-batches" && request.method === "POST") { sendJson(response, 201, await options.evaluationService.startBatch(session, projectId, startEvaluationBatchSchema.parse(await readJsonBody(request, 256 * 1024)))); return true; }
+    if (options.interviewService && segments.length === 4 && segments[3] === "interviews" && request.method === "GET") { sendJson(response, 200, await options.interviewService.listProject(session, projectId)); return true; }
+    if (options.interviewService && segments.length === 4 && segments[3] === "interviews" && request.method === "POST") { sendJson(response, 201, await options.interviewService.schedule(session, projectId, await readJsonBody(request, 32 * 1024))); return true; }
     if (segments.length === 3 && request.method === "GET") { sendJson(response, 200, await options.projectService.get(session, projectId)); return true; }
     if (segments.length === 3 && request.method === "PATCH") { sendJson(response, 200, await options.projectService.update(session, projectId, await readJsonBody(request, 256 * 1024))); return true; }
     if (segments.length === 4 && segments[3] === "status" && request.method === "POST") { sendJson(response, 200, await options.projectService.setStatus(session, projectId, await readJsonBody(request, 16 * 1024))); return true; }
@@ -115,6 +180,17 @@ export async function handleRecruitmentRoute(request: IncomingMessage, response:
   }
   if (segments[0] === "api" && segments[1] === "applications" && segments[2]) {
     const applicationId = parseId(segments[2]);
+    if (segments.length === 3 && request.method === "DELETE") { sendJson(response, 200, await options.applicationService.delete(session, applicationId)); return true; }
+    if (options.communicationService && segments.length === 4 && segments[3] === "communications" && request.method === "GET") { sendJson(response, 200, await options.communicationService.listApplication(session, applicationId)); return true; }
+    if (options.communicationService && segments.length === 4 && segments[3] === "communications" && request.method === "POST") { sendJson(response, 201, await options.communicationService.createDraft(session, applicationId, await readJsonBody(request, 64 * 1024))); return true; }
+    if (options.shortlistService && segments.length === 4 && segments[3] === "shortlist" && request.method === "GET") { sendJson(response, 200, await options.shortlistService.status(session, applicationId)); return true; }
+    if (options.shortlistService && segments.length === 4 && segments[3] === "shortlist" && request.method === "PUT") { sendJson(response, 200, await options.shortlistService.add(session, applicationId)); return true; }
+    if (options.shortlistService && segments.length === 4 && segments[3] === "shortlist" && request.method === "DELETE") { sendJson(response, 200, await options.shortlistService.remove(session, applicationId)); return true; }
+    if (options.evaluationService && segments.length === 4 && segments[3] === "evaluations" && request.method === "GET") { sendJson(response, 200, await options.evaluationService.applicationHistory(session, applicationId)); return true; }
+    if (options.interviewService && segments.length === 4 && segments[3] === "interviews" && request.method === "GET") { sendJson(response, 200, await options.interviewService.listApplication(session, applicationId)); return true; }
+    if (options.documentProcessingService && segments.length === 4 && segments[3] === "processing" && request.method === "GET") { sendJson(response, 200, await options.documentProcessingService.list(session, applicationId)); return true; }
+    if (options.documentProcessingService && segments.length === 6 && segments[3] === "documents" && segments[5] === "process" && request.method === "POST") { sendJson(response, 201, await options.documentProcessingService.reprocess(session, applicationId, parseId(segments[4]))); return true; }
+    if (options.documentProcessingService && segments.length === 5 && segments[3] === "processing" && segments[4] && request.method === "POST") { const body = processingRetrySchema.parse(await readJsonBody(request, 16 * 1024)); sendJson(response, 200, await options.documentProcessingService.retry(session, applicationId, parseId(segments[4]), body)); return true; }
     if (segments.length === 3 && request.method === "GET") { sendJson(response, 200, await options.applicationService.details(session, applicationId)); return true; }
     if (segments.length === 4 && segments[3] === "status" && request.method === "PATCH") { sendJson(response, 200, await options.applicationService.changeStatus(session, applicationId, await readJsonBody(request, 16 * 1024))); return true; }
     if (segments.length === 4 && segments[3] === "notes" && request.method === "POST") { sendJson(response, 201, await options.applicationService.createNote(session, applicationId, await readJsonBody(request, 32 * 1024))); return true; }

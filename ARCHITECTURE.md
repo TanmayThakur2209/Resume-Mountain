@@ -1,11 +1,12 @@
 ﻿# Resume Mountain Architecture
 
-**Status:** Phases 1Aâ€“1D, 2Aâ€“2D, and Phase 3 are implemented locally. Phase 3 adds PostgreSQL-backed recruitment projects, public applications, staged private resume intake, application management, authorization, and domain audit records. Development and verification use Windows, Node.js 26, and npm. Production deployment, production infrastructure, and hosting selection remain deferred until the final release phase. Production authentication, OAuth ownership, parser/scanner providers, and production storage remain later decisions.
+**Status:** Phases 1A-1D, 2A-2D, and Phases 3-11 are implemented and verified locally. Development and verification use Windows, Node.js 26, npm, local PostgreSQL, and filesystem storage. Production deployment, infrastructure, hosting, and production provider ownership remain deferred until final release.
 
 ## Goals and invariants
 
 - Public recruitment (posting, criteria, configurable application form) and private recruitment (evaluation brief and bulk upload) converge on one normalization, validation, duplicate-detection, and evaluation pipeline.
 - A manager explicitly starts each evaluation batch. Intake never initiates evaluation or changes a hiring status.
+- Shortlist membership is a separate application-scoped manager decision. Adding or removing it does not change application status or evaluation history.
 - AI produces evidence-based recommendations and reviewer findings. It never rejects, shortlists, makes a final decision, sends candidate communication, or places a call autonomously.
 - Experience calculations and weighted scoring are deterministic, versioned application code. AI reviewers supply bounded findings, explanations, uncertainty, and evidence references.
 - Evaluation runs are immutable snapshots. Corrections and re-evaluations append a new run linked to the prior run.
@@ -19,29 +20,23 @@ flowchart LR
   Candidate[Candidate] --> PublicUI[Public application pages]
   PublicUI --> API[Application API]
   UI --> API
-  UI <-->|Session stream and approvals| EveHTTP[Eve HTTP routes]
   API --> Domain[Domain services and authorization]
-  API --> EveHTTP
-  EveHTTP --> Root[Root recruitment agent]
-  Root --> Tools[Typed Eve tools]
-  Root --> Reviewers[Reviewer subagents]
-  Tools --> Domain
-  Root --> WF[Eve durable workflow]
-  WF --> Domain
   Domain --> PG[(PostgreSQL product data)]
   Domain --> Storage[File storage abstraction]
   Storage --> LocalFiles[(Local Windows file storage)]
   Storage -. future adapter .-> S3[(S3-compatible storage)]
-  WF --> World[(Local Eve Workflow world)]
+  PG --> Jobs[Durable application worker queues]
+  Jobs --> PDF[PDF and OCR processing]
+  Jobs --> Eval[Evaluation worker]
+  Eval --> EveClient[Server-side Eve Client]
+  EveClient --> Model[Configured Eve model]
+  Eval --> Score[Deterministic scorer]
+  Eval --> PG
   Domain --> Google[Google OAuth and Gmail API]
-  Domain --> Parser[Parser and OCR provider]
-  Domain -. optional, separate workload .-> Queue[Redis and BullMQ]
-  Queue --> Parser
-  Root --> Hooks[Hooks: event mirror and telemetry]
-  Hooks --> Audit[(Append-only domain audit events)]
+  Domain --> Audit[(Append-only domain audit events)]
 ```
 
-The application API/domain services own authentication, authorization, transactions, candidate/project state, deterministic scoring, external effects, and the source of truth. Eve coordinates model work, approvals, and resumable agent activity. Eve session history is not the hiring-domain audit log. The implemented local API runs as a separate Node HTTP service; Vite proxies `/api/*` to it and Eve's installed `eveVite()` plugin proxies `/eve/v1/*` through the same browser origin. Authentication, database access, file storage, and integrations remain modular so production providers can be introduced later without changing product workflows.
+The application API/domain services own authentication, authorization, transactions, candidate/project state, deterministic scoring, evaluation state, external effects, and the source of truth. The evaluation worker reads pinned PostgreSQL inputs, asks Eve for schema-constrained evidence findings, validates those findings, calculates scores in application code, and persists immutable runs. Eve session history is not the hiring-domain source of truth. The implemented local API runs as a separate Node HTTP service; Vite proxies `/api/*` to it and Eve's installed `eveVite()` plugin proxies `/eve/v1/*` through the same browser origin. Authentication, database access, file storage, and integrations remain modular so production providers can be introduced later without changing product workflows.
 
 ## Windows-first local development
 
@@ -51,7 +46,7 @@ The primary development environment is Windows with PowerShell, Node.js 26, npm,
 
 - **Frontend:** React 19 + TypeScript + Vite 8.4 on `127.0.0.1:5173`. `vite.config.ts` keeps the existing `eveVite()` integration and proxies `/api` to `127.0.0.1:3001`.
 - **Backend:** Node.js 26 native HTTP server with TypeScript type stripping; no additional HTTP framework. `server/index.ts` starts the API on loopback, `server/app.ts` routes requests, and middleware provides consistent errors and low-PII request logging. Start it beside Vite/Eve.
-- **Database (Phases 2Aâ€“2D implemented):** PostgreSQL 17 in local Docker Compose, bound only to `127.0.0.1`, with a named persistent volume and health check. `server/db/` owns validated server-only configuration, one lazy `pg` pool, the typed Drizzle client, 14 identity/recruitment/application/session/audit tables, readiness checks, and shutdown. Drizzle migrations are version-controlled and explicitly applied. Eve durable workflow storage remains distinct and uses its documented local workflow world by default.
+- **Database:** PostgreSQL 17 in local Docker Compose, bound only to `127.0.0.1`, with a named persistent volume and health check. `server/db/` owns validated server-only configuration, one lazy `pg` pool, the typed Drizzle client, identity/recruitment/application/evaluation/shortlist/interview/communication/audit tables, readiness checks, and shutdown. Drizzle migrations are version-controlled and explicitly applied. Eve durable workflow storage remains distinct and uses its documented local workflow world by default.
 - **File storage:** `FileStorageProvider` defines a provider-neutral boundary and `LocalFileStorage` is rooted under `%LOCALAPPDATA%\ResumeMountain\files`, outside the repository and public frontend. Store only keys and metadata in Postgres. Keep a future S3-compatible adapter behind the same interface.
 - **Authentication:** the server-configured local development provider uses persisted PostgreSQL identities, memberships, and sessions through provider-neutral interfaces. Production auth is not implemented; never treat a client-provided tenant ID as authorization.
 - **Integrations:** make parser/OCR and Gmail/phone integrations provider adapters. Local mode can use fixtures/mock adapters and must show unconfigured status instead of attempting external actions.
@@ -69,7 +64,7 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `DATABASE_URL` | Local PostgreSQL connection used by the application/Drizzle. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Local Compose database initialization; password is required and must be set only in ignored `.env.local` or the PowerShell process environment. |
 | `POSTGRES_PORT` | Optional loopback-published PostgreSQL port; defaults to `5432`. |
-| `DATABASE_POOL_MAX` | Optional runtime pool size; defaults to `5`, valid range `1â€“20`. |
+| `DATABASE_POOL_MAX` | Optional runtime pool size; defaults to `5`, valid range `1–20`. |
 | `DATABASE_IDLE_TIMEOUT_MS` | Optional idle pool connection timeout; defaults to `30000`. |
 | `DATABASE_CONNECTION_TIMEOUT_MS` | Optional pool connection timeout; defaults to `5000`. |
 | `DATABASE_QUERY_TIMEOUT_MS` | Optional query timeout; defaults to `10000`. |
@@ -78,14 +73,19 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `STORAGE_PROVIDER` | `local` for Windows development; future adapter selection is configuration-driven. |
 | `LOCAL_STORAGE_ROOT` | Optional absolute local resume/object directory, outside the repository. Defaults to `%LOCALAPPDATA%\ResumeMountain\files`. |
 | `MAX_DOCUMENT_SIZE_BYTES` | Optional maximum document size; defaults to 20 MiB and is bounded to 100 MiB. |
+| `EVE_BASE_URL` | Server-only Eve HTTP route; defaults to `http://127.0.0.1:5173` locally. |
+| `TESSERACT_PATH` | Optional absolute path to `tesseract.exe`; otherwise resolved from `PATH`. |
+| `TESSERACT_LANGUAGES` | OCR language codes; defaults to `eng`. Install matching traineddata. |
+| `TESSDATA_PREFIX` | Optional Tesseract traineddata directory. |
 | `AUTH_PROVIDER` | Required explicit value `local-development`; startup rejects missing/unsupported providers and refuses production mode. |
 | `LOCAL_AUTH_EMAIL`, `LOCAL_AUTH_PASSWORD` | Required local sign-in credentials; password must be at least 12 characters. Keep only in ignored `.env.local`. |
 | `LOCAL_AUTH_USER_ID`, `LOCAL_AUTH_TENANT_ID`, `LOCAL_AUTH_DISPLAY_NAME`, `LOCAL_AUTH_ROLE` | Required server-side local manager identity selector; the user, organization, active membership and role must already exist in PostgreSQL. The browser cannot choose these values. |
 | `LOCAL_AUTH_ORGANIZATION_NAME`, `LOCAL_AUTH_ORGANIZATION_SLUG` | Required only for `npm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
+pm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
 | `SESSION_TTL_SECONDS` | Optional session lifetime from 300 to 604800 seconds; defaults to 28800 seconds. |
 | `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY` | Optional local model credentials, depending on the selected Eve model route. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Optional Gmail OAuth configuration; omit when using a fixture adapter. |
-| `RESUME_PARSER_PROVIDER`, `RESUME_PARSER_API_KEY` | Optional parser/OCR adapter and credential. |
+
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Future S3-compatible provider settings; not required for local filesystem storage. |
 
 Never place secret values in these docs, source control, browser-exposed `VITE_*` variables, prompts, or logs. Local storage paths and credentials remain machine-specific.
@@ -136,7 +136,7 @@ npm run dev
 # Verification commands in another terminal.
 npm run typecheck
 npm run test:api
-npm run test:db # optional integration check; requires DATABASE_URL and running PostgreSQL
+npm run test:db # requires DATABASE_URL and running PostgreSQL
 npm run build:web
 npm run build:agent
 
@@ -155,6 +155,37 @@ Open the Vite URL in a browser. The first visit redirects to `/login`; use the l
 
 For durable-workflow verification, use local Eve development for authoring and interaction tests, then run the built agent with Eve's local durable world using `npm run build` and `npm run start` (the existing scripts map to `eve build` and `eve start`). Verify recovery by interrupting and restarting the local process with its `.eve/.workflow-data` intact. If the Postgres workflow world is selected for local verification, bootstrap its documented schema against local PostgreSQL and set `WORKFLOW_POSTGRES_URL`; do not use production services for local development.
 
+#### Fresh database verification without touching local data
+
+To verify migrations from an empty PostgreSQL 17 database, use a temporary container on a free loopback port. Do not attach the Compose volume. The following disposable check was used during final hardening; stopping the `--rm` container removes only that empty test container, while `resume_mountain_postgres_data` remains untouched.
+
+```powershell
+$freshContainer = "rm-fresh-db-check"
+$freshDb = "rm_fresh_check"
+$freshPassword = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
+$env:POSTGRES_DB = $freshDb
+$env:POSTGRES_USER = $freshDb
+$env:DATABASE_URL = "postgresql://${freshDb}:${freshPassword}@127.0.0.1:55439/${freshDb}"
+
+docker run --rm --detach --name $freshContainer `
+  -e "POSTGRES_DB=$freshDb" -e "POSTGRES_USER=$freshDb" -e "POSTGRES_PASSWORD=$freshPassword" `
+  -p 127.0.0.1:55439:5432 postgres:17-alpine
+for ($attempt = 0; $attempt -lt 40; $attempt++) {
+  docker exec $freshContainer pg_isready -U $freshDb -d $freshDb *> $null
+  if ($LASTEXITCODE -eq 0) { break }
+  Start-Sleep -Seconds 1
+}
+npm run db:migrate
+npm run db:check
+npm run test:db
+
+# Always stop the disposable container; --rm removes its ephemeral container filesystem.
+docker stop $freshContainer
+Remove-Item Env:POSTGRES_DB, Env:POSTGRES_USER, Env:DATABASE_URL -ErrorAction SilentlyContinue
+```
+
+Use a different free port if `55439` is already occupied. Do not remove or recreate the regular Compose volume as part of this check.
+
 ### React client
 
 `src/lib/api/client.ts` provides the typed same-origin JSON client, credentials-included cookie requests, consistent `ApiClientError`, and abort/timeout handling; `src/lib/api/auth.ts` and `src/lib/api/health.ts` expose authentication and health calls. `src/app/auth/AuthProvider.tsx` loads identity from `/api/auth/me`, tracks loading/authenticated/unauthenticated/error states, and submits login/logout actions. `RequireAuth` protects the application shell and keeps an internal return destination; `/login` is outside the protected shell. The UI uses role and tenant values only as identity display data, never as its authorization decision. The Topbar displays the authenticated manager identity and a sign-out action. `src/features/evaluations/components/EveAgentPanel.tsx` remains a clearly labeled local development Eve chat, not a recruitment evaluation engine; it must not receive candidate information.
@@ -165,7 +196,7 @@ Visual direction: warm off-white surfaces, muted sage and beige, rounded cards, 
 
 ### Backend and Eve boundaries
 
-Implemented API structure: `server/index.ts` validates configuration and starts the native Node HTTP service; `server/app.ts` dispatches health, auth, and recruitment routes; `server/routes/recruitment.ts` provides the project/application/public intake API; `server/services/projects.ts` and `applications.ts` own tenant-scoped domain transactions and authorization; `server/middleware/` handles errors, request logging, public intake rate limits, and same-origin protections; `server/auth/` provides provider/session interfaces and local-only auth; `server/db/` owns PostgreSQL, Drizzle schemas, repositories, migrations, and persistence tests; `server/storage/` defines the local `FileStorageProvider`; `shared/schemas/` defines strict Zod 4 contracts. API responses use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. `GET /api/health` is liveness; `GET /api/ready` checks PostgreSQL and returns 503 without exposing connection details when unavailable. Recruitment responses are tenant/project authorized except explicitly public job reads/submissions. Unknown paths use the common error envelope. No production auth provider is implemented.
+Implemented API structure: `server/index.ts` validates configuration and starts the native Node HTTP service; `server/app.ts` dispatches health, auth, and recruitment routes; `server/routes/recruitment.ts` provides project/application/public intake and workflow routes; domain services own tenant-scoped transactions and authorization; `server/audit/` owns append-only event queries; `server/middleware/` handles errors, request logging, public intake rate limits, and same-origin protections; `server/auth/` provides provider/session interfaces and local-only auth; `server/db/` owns PostgreSQL, Drizzle schemas, repositories, migrations, and persistence tests; `server/storage/` defines the local `FileStorageProvider`; `shared/schemas/` defines strict Zod 4 contracts. API responses use `{ ok: true, data }` or `{ ok: false, error: { code, message } }`. `GET /api/health` is liveness; `GET /api/ready` checks PostgreSQL and returns 503 without exposing connection details when unavailable. Recruitment responses are tenant/project authorized except explicitly public job reads/submissions. Unknown paths use the common error envelope. No production auth provider is implemented.
 
 #### Authentication and authorization foundation (Phases 1D and 2D)
 
@@ -189,9 +220,9 @@ Before production, replace the local credential provider with a reviewed provide
 
 `audit_events` is append-only. `shared/schemas/audit.ts` defines the event catalog and strict per-event metadata schemas; `server/audit/service.ts` validates every write and scopes listing to the authenticated session tenant. `auth.login_succeeded` is inserted in the same transaction as session creation, `auth.logout` and session revocation are recorded with revocation, and the explicit first-account bootstrap records `organization.membership_created` with the initial user/membership. Failed logins are global `auth.login_failed` events with a bounded reason and no submitted email, password, IP, resume, or other candidate data. Schema constraints and a PostgreSQL trigger validate tenant/resource references; UPDATE and DELETE are rejected by the database. The owner/admin audit query supports pagination and event/time/resource filters and never accepts a tenant ID from the client. Do not log request bodies, credentials, tokens, or raw candidate content. Expired session cleanup may remove session rows; historical audit references preserve their UUID and are not cascade-deleted.
 
-#### Future Eve identity boundary
+#### Eve identity and data boundary
 
-The Eve browser channel currently uses Eve's local-development auth path independently of the application session. No application user or candidate data is sent to Eve. For future evaluation, the browser must ask the application API to start work; the API validates the HTTP-only session, maps the verified identity to a persisted user and active organization membership, derives tenant/user/role from that membership, authorizes project membership, and records the manager action. Only then may a server-side workflow/tool receive the scoped project/application IDs and minimum required, versioned profile/evidence snapshot. Eve tools must call application services that repeat tenant/project authorization and state checks. Never accept browser-supplied role, tenant, manager identity, or raw unrestricted database access as authorization. Phase 2D connects application authentication to persisted users and memberships and stores sessions in PostgreSQL. Eve itself still uses its own local-development channel auth and receives no application identity or candidate data.
+The Eve browser chat channel still uses Eve's local-development auth path independently of the application session and receives no application user or candidate data. Phase 5 evaluation is a separate server-side path: the authenticated API validates the HTTP-only session, derives tenant/user/role from persisted membership, authorizes project access, records the manager action, and creates a database-backed batch. The worker then loads only each authorized application's pinned profile/evidence snapshot and calls the documented server-side Eve client. The model does not receive the manager's identity, direct database access, or unrestricted candidate data. Any future Eve tool that can access application records must call application services that repeat tenant/project authorization and state checks. Never accept browser-supplied role, tenant, manager identity, or raw unrestricted database access as authorization.
 
 #### Implemented API responses
 
@@ -206,9 +237,10 @@ The timestamp is generated at request time. Readiness checks PostgreSQL; livenes
 
 ### Eve frontend integration (installed Eve 1.10.0)
 
-The installed `node_modules/eve/docs/guides/frontend/vite.mdx`, `guides/frontend/index.mdx`, `guides/frontend/use-eve-agent/index.mdx`, and `API-INDEX.md` were checked before implementation. The existing `eveVite()` plugin remains configured and handles `/eve/v1/*` through Vite's development/preview origin; do not add an independent Eve proxy, guess SDK endpoints, or expose model credentials. The React integration uses documented `useEveAgent` (`send`, `respond`, `newSession`, session callbacks, messages/status/error) and `openInteractions(view)` APIs. It excludes sign-in prompts from ordinary approval/question responses, renders supported prompts, and answers only after a deliberate human click/submission. On session changes, it stores only the opaque Eve session ID in `sessionStorage`; resume uses the documented `initialSession: { sessionId, streamIndex: 0 }` and `resume: true` options, so the Eve service replays its session history. Reset clears the cursor. The session cursor is a convenience, not product audit history.
+The installed Eve docs (`node_modules/eve/docs/guides/frontend/vite.mdx`, `guides/frontend/index.mdx`, `guides/frontend/use-eve-agent/index.mdx`, and `API-INDEX.md`) were checked before implementation. The existing `eveVite()` plugin remains configured and handles `/eve/v1/*` through Vite's development/preview origin; do not add an independent Eve proxy, guess SDK endpoints, or expose model credentials. The React integration uses documented `useEveAgent` (`send`, `respond`, `newSession`, session callbacks, messages/status/error) and `openInteractions(view)` for approval/review controls.
+ewSession`, session callbacks, messages/status/error) and `openInteractions(view)` APIs. It excludes sign-in prompts from ordinary approval/question responses, renders supported prompts, and answers only after a deliberate human click/submission. On session changes, it stores only the opaque Eve session ID in `sessionStorage`; resume uses the documented `initialSession: { sessionId, streamIndex: 0 }` and `resume: true` options, so the Eve service replays its session history. Reset clears the cursor. The session cursor is a convenience, not product audit history.
 
-Eve's generated `agent/channels/eve.ts` remains untouched. Local interaction uses its configured `localDev()` auth behavior through Eve's local development proxy; this is distinct from the newly implemented application cookie session. The generated `placeholderAuth()` remains unsuitable for production. The app authentication foundation does not authenticate the Eve channel, pass manager context to Eve, or connect it to evaluation. Do not treat the app cookie as Eve authorization unless a documented Eve auth integration is implemented and verified. Current Vite service ports are frontend `5173` (default, unless occupied), API `3001`, and Eve's internal development port managed by the installed Eve Vite plugin. The browser only addresses `/api` and `/eve/v1` on the Vite origin; no CORS setup is needed.
+Eve's generated `agent/channels/eve.ts` remains untouched. Local interaction uses its configured `localDev()` auth behavior through Eve's local development proxy; this is distinct from the application cookie session. The generated `placeholderAuth()` remains unsuitable for production. The browser chat channel is not authenticated by the app cookie, receives no manager context, and is not the evaluation path. Evaluation uses the authenticated backend worker path described above. Do not treat the app cookie as Eve channel authorization unless a documented Eve auth integration is implemented and verified. Current Vite service ports are frontend `5173` (default, unless occupied), API `3001`, and Eve's internal development port managed by the installed Eve Vite plugin. The browser only addresses `/api` and `/eve/v1` on the Vite origin; no CORS setup is needed.
 
 Eve 1.10 capabilities fit as follows:
 
@@ -258,12 +290,14 @@ All manager routes require an active session, same-origin protection for mutatio
 | `GET /api/projects` | Search/filter by status/mode; paginated, with application totals. |
 | `POST /api/projects` | Creates a draft project, creator membership, initial immutable configuration snapshot, and audit event. |
 | `GET/PATCH /api/projects/:projectId` | Authorized detail or update for project fields and structured job criteria/configuration. Configuration edits append a version. |
+| `DELETE /api/projects/:projectId` | Project-manager-only soft deletion; disables public intake, deactivates active applications, cancels pending work, and appends deletion audit events. |
 | `POST /api/projects/:projectId/status` | Validated publish, activate, hold, close, archive, or restore transition. |
 | `/api/projects/:projectId/questions` | List/create/update/archive questions; `POST .../reorder` changes order. Archived questions remain in historical answers. |
 | `/api/projects/:projectId/members` | Owner/admin add, update, or remove project memberships. |
 | `/api/projects/:projectId/import-sessions` | Start, inspect, cancel, upload files, edit staged candidate fields, discard files, and explicitly confirm an import. |
 | `GET /api/applications?projectId=...` | Project-scoped search, status/source filters, allowlisted sorting, and pagination. Project is required. |
 | `GET /api/applications/:applicationId` | Candidate/application detail, resumes, answer snapshots, manager notes, status history, profile-snapshot history, and possible identity matches. |
+| `DELETE /api/applications/:applicationId` | Project-manager-only soft deletion; cancels queued work and appends an audit event while retaining evaluation and source history. |
 | `PATCH /api/applications/:applicationId/status` | Validated manager status change, immutable history row, and audit event. |
 | `POST/PATCH /api/applications/:applicationId/notes` | Create/edit manager-only notes; each edit stores an immutable prior-body revision and audit event. |
 | `GET /api/applications/:applicationId/documents/:documentId` | Authenticated download, authorized against the application's project and tenant. |
@@ -287,11 +321,11 @@ Private uploads are staged in an `open` session. Confirmation locks the session 
 
 Migration 0005 adds project create/update/archive/restore/publish/close, membership/configuration, application submission/import/status/notes, duplicate suggestion/review, and document upload audit event types. Successful events are written in the same transaction, exclude document contents and unnecessary personal data, and use PostgreSQL tenant/resource validation. Configuration versions, status history, note revisions, resumes, answers, profile snapshots, and audit events are protected from historical mutation as applicable.
 
-Resume extraction/OCR, profile extraction, evaluation runs, Eve candidate tools, manager shortlist workflow, interviews, Gmail, call initiation, production OAuth, and deployment remain out of scope. These manager intake routes send no candidate data to Eve.
+At the end of Phase 3, resume extraction was out of scope. Phase 4 implemented document processing and profile provenance; Phase 5 now implements explicit, immutable, evidence-grounded evaluation. Shortlisting, interviews, Gmail, calls, production OAuth, and deployment remain later phases.
 
 ## Shared intake and normalization (planned after Phase 3)
 
-The diagram below describes the intended downstream resume normalization/evaluation flow for later phases. Phase 3 currently stores submitted files and answers only; it does not run parsing, normalization, or evaluation.
+The diagram below shows the shared application-scoped pipeline. Phase 4 implements normalization and profile extraction; Phase 5 consumes pinned profile snapshots for manager-triggered evaluation.
 
 ```mermaid
 flowchart TD
@@ -309,52 +343,60 @@ flowchart TD
 
 Resume files, OCR, application answers, filenames and metadata are untrusted data, never instructions. Delimit them as data, do not follow embedded directions or links, do not let them alter system rules or available tools, and validate extraction against schemas. Minimize text sent to models. Preserve source links (document, page/section/span or answer ID), parser/reviewer and versions, and whether a result is an extracted claim, validated fact, inference, missing, or uncertain. Do not present a generated paraphrase as source evidence.
 
-## Evaluation and manager-controlled workflow
+## Phase 5: AI evaluation engine (implemented locally)
+
+The evaluation API is an application workflow, not browser chat. An authorized manager saves an immutable rubric version and explicitly starts a batch with selected application IDs. The transaction pins the project's current job-configuration version, rubric snapshot, selected applications, and each application's latest profile snapshot. New applications cannot join an existing batch. A retry operates only on eligible failed batch items; re-evaluation uses a new batch and any new run links to the prior run for that application.
 
 ```mermaid
 sequenceDiagram
-  actor M as Manager
-  participant UI as React UI
-  participant API as Application API
+  actor Manager
+  participant UI as React evaluation page
+  participant API as Authenticated API
   participant DB as PostgreSQL
-  participant WF as Eve durable workflow
+  participant Worker as Evaluation worker
+  participant Eve as Eve 1.10 Client and configured model
   participant Score as Deterministic scorer
-  participant Rev as Reviewer subagents
-  M->>UI: Explicitly start project evaluation
-  UI->>API: Start batch with criteria version
-  API->>API: Authenticate, authorize, validate state
-  API->>DB: Append immutable run snapshot and audit event
-  API->>WF: Start workflow with run ID
-  WF->>DB: Read snapshot and profile versions
-  WF->>Score: Calculate experience and weighted scores
-  WF->>Rev: Request bounded evidence-based review
-  Rev-->>WF: Findings, evidence IDs, uncertainty, flags
-  WF->>DB: Append results and run status
-  UI->>API: Request recommendation and evidence
-  API-->>UI: Review material; candidate status unchanged
-  M->>UI: Explicit shortlist action
-  UI->>API: Submit authorized manager decision
-  API->>DB: Append decision and audit event
+  Manager->>UI: Save rubric, select applications, start batch
+  UI->>API: Same-origin request with session cookie
+  API->>API: Validate tenant and project permission
+  API->>DB: Snapshot job, rubric, app IDs and profile versions
+  Worker->>DB: Lease selected batch item
+  Worker->>DB: Load only pinned application profile
+  Worker->>Eve: Request structured criterion findings
+  Eve-->>Worker: Findings with supplied evidence IDs
+  Worker->>Worker: Validate criteria and evidence references
+  Worker->>Score: Map evidence states to deterministic weighted score
+  Score->>DB: Append immutable run and audit event
+  UI->>API: Poll authorized batch and application history
+  API-->>UI: Progress, findings, score breakdown and source evidence
+  Note over Worker,DB: Provider failure is retryable; no result is fabricated
+  Note over Worker,DB: Evaluation never changes status or contacts candidates
 ```
 
 ```mermaid
 flowchart LR
-  Snap[Immutable run inputs and rubric] --> Det[Deterministic calculations]
-  Snap --> Skills[Skills and experience reviewer]
-  Snap --> Evidence[Evidence and integrity reviewer]
-  Snap --> Fair[Fairness and quality auditor]
-  Det --> Combine[Validated result]
-  Skills --> Combine
-  Evidence --> Combine
-  Fair --> Combine
-  Combine --> Explain[Evidence-linked explanation, uncertainty, flags]
-  Explain --> Manager[Manager review]
-  Manager -->|Explicit action| Shortlist[Shortlist, stage, or final decision]
-  Combine -. never .-> Reject[Automatic rejection]
-  Combine -. never .-> Contact[Automatic communication]
+  Start[Manager explicitly starts batch] --> Snapshot[(Immutable batch inputs)]
+  Snapshot --> Selected[Only selected applications]
+  Selected --> Profile[(Pinned application profile version)]
+  Profile --> Eve[Structured Eve assessment]
+  Eve --> Validate[Zod, complete criteria and evidence ID validation]
+  Validate --> Deterministic[Application code calculates weighted score]
+  Deterministic --> Run[(Append-only evaluation run)]
+  NotFound[Not found or uncertain] --> Unassessed[Weight excluded from score]
+  Unassessed --> Run
+  Run --> Human[Manager reviews findings and evidence]
+  Run -. never .-> Decision[Shortlist or hiring decision]
+  Run -. never .-> Communication[Candidate communication]
 ```
 
-Every run snapshots candidate/profile versions, job/criteria/rubric/weights, normalizer and parser versions, model/prompt/reviewer versions, deterministic scoring version, evidence references, and timestamps. Run inputs/results are append-only through normal application APIs. A corrected profile or changed criteria produces a new linked run; it does not rewrite prior results. Results include score breakdown, cited evidence, missing data, uncertainty, reviewer disagreement, and fairness/quality flags.
+The scorer maps `supports` to 4/4, `partially_supports` to 2/4, and explicit evidence `contradicts` to 0/4. `not_found` and `uncertain` receive no criterion score and their weights are excluded from the denominator, not treated as zeros. The UI shows calculated score, assessed weight, and unassessed weight. If no criterion has assessable evidence, the score is not calculated.
+ull`. The score is a transparent evidence summary, not a rejection threshold or hiring decision. Criterion weights are integers totaling 100 and criteria reject configured protected attributes and obvious proxies.
+
+Evaluation input includes profile claims and their supporting evidence, but excludes contact/identity fields, location, institution names, grades, employer names, and employment dates to reduce protected-trait, prestige, and career-gap proxies. The prompt treats remaining profile claims and source quotes as untrusted data. Model output cannot provide scores or decisions. Every cited evidence ID must resolve to a source reference stored in the pinned profile snapshot; unknown IDs, incomplete criteria, or unsupported support/contradiction findings fail the item without a successful run. Fairness warnings and model uncertainty are retained with the result and shown to managers. These controls do not establish legal compliance.
+
+`evaluation_rubric_versions` and `evaluation_batches` preserve versioned rubric and project configuration snapshots. `evaluation_batch_items` pin application and profile snapshot/version with retry state and lease recovery. `evaluation_runs` retain the complete result, evidence references, profile/rubric/job snapshots, model/prompt/scoring versions, and a link to the prior run. Database triggers reject edits/deletes to rubric versions and runs and prevent batch input snapshots from being rewritten. The PostgreSQL-backed worker uses `FOR UPDATE SKIP LOCKED`; it does not use Redis/BullMQ or Eve conversation history as its queue or audit store. Provider errors remain safe retryable failures, and no run is inserted without a validated real Eve result.
+
+The `/evaluations` page configures rubrics, explicitly selects applications with profile snapshots, starts batches, polls progress, retries eligible failures, and renders completed history with evidence quotes/pages. Application detail shows runs for that application. APIs enforce tenant/project permissions and state-changing requests require same-origin validation. The worker never changes application status, shortlist state, or communication state. Implemented routes are `GET/PUT /api/projects/:projectId/evaluation-rubric`, `GET /api/projects/:projectId/evaluation-candidates`, `GET/POST /api/projects/:projectId/evaluation-batches`, `GET /api/evaluation-batches/:batchId`, `POST /api/evaluation-batches/:batchId/retry`, and `GET /api/applications/:applicationId/evaluations`.
 
 ## Fairness and evidence controls
 
@@ -364,12 +406,41 @@ Every run snapshots candidate/profile versions, job/criteria/rubric/weights, nor
 - Audit evidence coverage, reviewer agreement, score consistency and outcome patterns. Fairness evaluations are quality controls, not proof of legal compliance or grounds for automated exclusion.
 - Provide manager correction/review paths and preserve prior runs after correction.
 
-## Shortlist, interview, and communication
+## Phase 6: manager-controlled shortlisting (implemented locally)
 
-Shortlisting has a separate manager-controlled page and explicit API action. Only shortlisted candidates receive automatically prepared interview kits; the kits contain role-specific questions and evidence prompts. Managers can request more questions. Each project configures its interview stages and feedback schema.
+Managers can add or remove an application from the shortlist from its application page or evaluation results. The separately persisted `application_shortlists` row is scoped by tenant, project and application and stores current membership only; repeated add/remove requests are idempotent. Every actual membership transition writes an append-only `application.shortlist_added` or `application.shortlist_removed` event in the same transaction. It does not change `applications.status`, rank candidates, or modify evaluation runs.
 
-Gmail invitations require a manager-initiated action, project authorization, explicit approval, idempotency key, and audit result. AI may draft but cannot send by itself. Click-to-call may hand off to a userâ€™s `tel:` handler or an approved provider; AI may prepare a call brief but cannot place calls autonomously.
+The `/shortlist` page filters by an authorized project and shows application status, shortlist date, and the latest evaluation score/profile version as read-only context. Ordering is by shortlist date, not evaluation score. Managers can add private notes using the existing application note service, which preserves revisions and emits note audit events. Application detail remains the place to review and edit full note history.
 
+Implemented API routes are `GET /api/shortlist?projectId=...`, `GET /api/applications/:applicationId/shortlist`, `PUT /api/applications/:applicationId/shortlist`, and `DELETE /api/applications/:applicationId/shortlist`. Reads require project `view`; add/remove and notes require project `manage`; state-changing API requests retain same-origin protection. No AI or evaluation worker has a shortlist mutation path.
+
+## Phase 7 interview management (implemented locally)
+
+Interviews are explicit manager-created records attached to one tenant, recruitment project, and application. `server/services/interviews.ts` requires project `view` for reads and `manage` for writes. Scheduling locks the application and verifies active shortlist membership in the same tenant/project transaction. A project may have multiple interview records per application. Scheduled interviews can be edited, completed, or cancelled; only scheduled records transition, and repeating a transition is idempotent. Date/time is timezone-aware. Video links must use HTTP(S); a venue or meeting link is required. Interviewer details and optional instructions are manager-provided data.
+
+Completed interviews accept structured manager feedback with 1-5 job-related criterion ratings and notes. Prohibited protected traits and obvious proxies are rejected as criterion names. Each save creates an append-only `interview_feedback_revisions` version, with audit metadata recording revision identity/version but not feedback content. Database triggers reject feedback revision updates/deletes; interview audit resource references are checked against the same tenant's interview row. Feedback is separate from AI evaluation, does not alter evaluation runs, and never changes application status or hiring decisions. The `/interviews` page filters by authorized project and interview status; application details display their interview records. There are no interview stages/kits, external communications, calendar integrations, or AI interviewer in this phase.
+
+## Phase 8 manager-controlled communications (implemented locally)
+
+The Eve registry Gmail entry is a Chat SDK channel for labelled inbox threads; it is not a transactional manager-approved email provider. No suitable installed Gmail sending integration or OAuth configuration is present. `EmailDeliveryProvider` in `server/communications/delivery-provider.ts` is the outbound boundary. Local development uses `LocalTestEmailDeliveryProvider`, which returns a `simulated` result and never sends; `UnavailableEmailDeliveryProvider` explicitly errors. There is no real Gmail adapter yet, so manual Gmail setup is not required or possible in this phase.
+
+`communications` records are scoped by tenant, project, and application. `CommunicationService` requires project `view` for histories and `manage` for drafting, editing, previewing and approving delivery. The saved recipient defaults from the application's candidate profile but is snapshotted on the communication. A preview returns a SHA-256 content hash over the current recipient, subject and body. The manager's approval request must explicitly confirm and echo that hash; stale previews cannot be approved. Approval changes the record to `sending` with a unique idempotency key before calling the provider. Repeated requests with that key return the existing state and do not invoke delivery a second time. Failed attempts remain failed; no automatic retry or follow-up occurs. A new draft is required for another contact attempt. If the process stops while delivery is in progress, the record stays `sending` and is not automatically retried; manual reconciliation is required before configuring a real provider.
+
+The application record stores draft author/editor, approval manager, idempotency key, provider, actual sender email/provider message ID/timestamp on real delivery, or a safe error code on failure. The local test result is explicitly `simulated`, without sender, provider message ID or `sent_at`; the UI states that no email was sent. Audit events cover draft creation/edit, approval, sent, simulated and delivery failure. Audit metadata contains application/project identifiers, changed field names or safe provider/error codes; it excludes recipient address and message content. State changes and audit writes are transactional. No Eve tool or agent has access to sending; approval and delivery are backend manager operations.
+
+The Communications page filters by project/status and provides draft editing, exact preview and explicit approval. Application detail shows that application's communication records. No bulk campaigns, calendar integration, autonomous follow-up or AI-controlled call is implemented. To enable actual Gmail delivery later, add and review an OAuth-backed provider adapter, secret/token storage and scope policy, then test provider idempotency and ambiguous delivery recovery. Until then, the interface never claims a send occurred.
+
+## Phase 9 fairness and audit (implemented locally)
+
+`FairnessAuditService` reads project-scoped evaluation batches/runs and returns evaluation activity, evidence-reference coverage, missing findings, profile/resume presence, rubric criteria, advisory review flags, and consistency comparisons by rubric version. Comparisons use the newest immutable run per application/rubric, include application/run/evidence references, and describe score/status variation without treating it as evidence of discrimination. Missing findings remain unscored. Criteria flags are advisory; criteria are never rewritten and no evaluation state changes.
+
+`GET /api/projects/:projectId/fairness`, `GET /api/projects/:projectId/audit`, and `GET /api/projects/:projectId/audit/export` all require project `view` access and derive tenant scope from the verified session. Audit scoping is performed in PostgreSQL by matching the resource type and ID against the project’s persisted resource tables or validated project/application metadata. Event type, actor, dates, free-text, count and pagination filters are applied in the database; only the requested page is returned. CSV export pages through all matching events and neutralizes spreadsheet formula-leading cells. Project records in other tenants or projects are not included.
+
+## Phase 10 final hardening (implemented locally)
+
+Public submission repeats its idempotency check inside the locked transaction after serializing by project/email, so a retry that races past the initial check returns the original confirmation. If the race required pre-storing a second PDF, the unused object is deleted. Private import upload retries require the same filename and SHA-256 bytes for a reused upload key; changed bytes return a conflict. Regression tests cover both paths. The Fairness audit endpoint applies scoped filters, count, order, limit and offset in PostgreSQL rather than loading the full audit trail into memory before slicing. The database integration test creates multiple pages of audit events and checks accurate counts, export completeness, project authorization and unchanged immutable evaluation output.
+
+Authentication remains local-development-only; no production identity provider is implemented. The installed local email provider only simulates delivery; Gmail OAuth/sending is not verified. OCR requires an optional local Tesseract installation, and the current Eve model route previously returned `customer_verification_required`; AI processing should be considered unavailable until a real model request is verified. No browser automation package or connected browser-control tool is installed, so this phase verified HTTP/API contracts and production builds rather than claiming a full browser-driven end-to-end run. The production release gate remains separate and requires provider setup, security review, backup/restore, retention, and operational recovery decisions.
 ## Logical data model
 
 ```mermaid
@@ -396,6 +467,12 @@ erDiagram
   APPLICATION ||--o{ APPLICATION_ANSWER : owns_answers
   APPLICATION_QUESTION ||--o{ APPLICATION_ANSWER : answered_as
   APPLICATION ||--o{ APPLICATION_PROFILE_SNAPSHOT : versions_profile
+  APPLICATION ||--o{ DOCUMENT_PROCESSING_JOB : queues_document_work
+  APPLICATION_DOCUMENT ||--o{ DOCUMENT_PROCESSING_JOB : processes
+  DOCUMENT_PROCESSING_JOB ||--o{ DOCUMENT_PROCESSING_PAGE : records_each_attempt_page
+  DOCUMENT_PROCESSING_JOB ||--o| APPLICATION_PROFILE_SNAPSHOT : creates_at_most_one_snapshot
+  APPLICATION ||--o{ DOCUMENT_PROCESSING_PAGE : scopes_page_text
+  APPLICATION_DOCUMENT ||--o{ DOCUMENT_PROCESSING_PAGE : provides_page_source
   APPLICATION_PROFILE_SNAPSHOT ||--o{ PROFILE_SNAPSHOT_DOCUMENT : cites
   APPLICATION_DOCUMENT ||--o{ PROFILE_SNAPSHOT_DOCUMENT : referenced_by
   RECRUITMENT_PROJECT ||--o{ APPLICATION_IMPORT_SESSION : stages
@@ -404,17 +481,28 @@ erDiagram
   APPLICATION ||--o{ APPLICATION_STATUS_HISTORY : records
   APPLICATION ||--o{ APPLICATION_NOTE : contains_notes
   APPLICATION_NOTE ||--o{ APPLICATION_NOTE_REVISION : preserves_edits
+  APPLICATION ||--o| APPLICATION_SHORTLIST : manager_membership
+  RECRUITMENT_PROJECT ||--o{ INTERVIEW : schedules
+  APPLICATION ||--o{ INTERVIEW : has_interviews
+  ORGANIZATION_MEMBERSHIP ||--o{ INTERVIEW : creates_or_transitions
+  INTERVIEW ||--o{ INTERVIEW_FEEDBACK_REVISION : preserves_feedback
+  ORGANIZATION_MEMBERSHIP ||--o{ INTERVIEW_FEEDBACK_REVISION : authors
   APPLICATION ||--o{ CANDIDATE_DUPLICATE_SUGGESTION : suggests
   CANDIDATE ||--o{ CANDIDATE_DUPLICATE_SUGGESTION : current_identity
   CANDIDATE ||--o{ CANDIDATE_DUPLICATE_SUGGESTION : possible_identity
-  APPLICATION ||--o{ EVALUATION_RUN : future_evaluation
-  APPLICATION_PROFILE_SNAPSHOT ||--o{ EVALUATION_RUN : evaluated_profile_version
-  RECRUITMENT_PROJECT ||--o{ INTERVIEW_STAGE : future_configuration
-  APPLICATION ||--o{ INTERVIEW : future_interview
-  APPLICATION ||--o{ COMMUNICATION : future_communication
+  RECRUITMENT_PROJECT ||--o{ EVALUATION_RUBRIC_VERSION : versions_rubric
+  EVALUATION_RUBRIC_VERSION ||--o{ EVALUATION_BATCH : snapshots_rubric
+  PROJECT_CONFIGURATION_VERSION ||--o{ EVALUATION_BATCH : snapshots_job
+  EVALUATION_BATCH ||--o{ EVALUATION_BATCH_ITEM : selects_applications
+  APPLICATION ||--o{ EVALUATION_BATCH_ITEM : selected_in_batch
+  APPLICATION_PROFILE_SNAPSHOT ||--o{ EVALUATION_BATCH_ITEM : pins_profile_version
+  EVALUATION_BATCH_ITEM ||--o| EVALUATION_RUN : produces
+  EVALUATION_RUN o|--o{ EVALUATION_RUN : predecessor
+  APPLICATION ||--o{ COMMUNICATION : has_communications
+  ORGANIZATION_MEMBERSHIP ||--o{ COMMUNICATION : authors_approves_sends
 ```
 
-The 21 entities currently implemented in `server/db/schema/` include the identity/session/audit tables, projects and memberships, reusable tenant-scoped candidates, applications, application documents/questions/answers/profile snapshots, project configuration versions, private import sessions/records, application notes/revisions, status history, and candidate duplicate suggestions. One candidate may have multiple applications. Each application belongs to exactly one candidate identity and one recruitment project. Resumes, answers, source information, manager notes, profile snapshots, status, and status history are attached to the relevant application. Evaluation runs are not implemented yet; when added, each run must reference the application and exact profile snapshot/version it evaluated. Do not delete or overwrite historical application/evaluation records.
+The 31 tables currently implemented in `server/db/schema/` include identity/session/audit data, projects and memberships, tenant-scoped candidates, applications and their source records, profile snapshots, imports, application history, duplicate suggestions, evaluation rubric versions, batches, selected batch items, immutable evaluation runs, application-scoped shortlist membership, interviews, immutable interview feedback revisions, and manager-controlled communications. One candidate may have multiple applications. Every run references one application and the exact profile snapshot/version evaluated. Rubric, job configuration, model/prompt/scoring versions, result evidence, and prior-run links are preserved. Shortlist state is separate from application status; shortlist transitions, interview lifecycle changes, feedback revisions, communication actions and deletion events remain attributable in append-only audit history. Projects and applications use `deleted_at` soft-delete timestamps; linked application/evaluation/interview/communication data is never physically removed by manager deletion.
 
 A public project has an opaque UUID public identifier separate from its internal project ID. Current configuration is a structured JSONB value; every saved configuration/question change appends an immutable `project_configuration_versions` snapshot containing the relevant question text/type/options. Each application records the configuration version presented when it was submitted/imported. The current question rows can be edited or archived without changing answer snapshots. Idempotency key/checksum fields are scoped to tenant and project.
 
@@ -422,7 +510,7 @@ Candidate email and phone are normalized inside the tenant for conservative exac
 
 Organizations have unique lowercase URL slugs and explicit active/suspended/closed status. User email is globally unique and stored in lowercase; users are separate from organization membership so one user may join multiple organizations. Organization roles (`owner`, `admin`, `manager`) live on memberships. A project creator must be an organization member. The database allows the creator's initial project-manager membership only during project creation; a trigger rejects self-grants and self-promotion after that point. Other project role assignments require owner/admin authorization and an active target organization membership. Organization membership does not automatically grant access to every project.
 
-All foreign keys use `ON DELETE RESTRICT` and `ON UPDATE RESTRICT`; physical deletion cannot cascade away application history. Project archive/close, membership removal, question archive, and import cancellation are lifecycle operations. Document, answer, profile snapshot, snapshot-document, configuration-version, status-history, note-revision, and audit updates/deletes are rejected by database triggers. Current manager notes remain editable but every edit stores the prior body in an immutable revision row. `created_at`/`updated_at` are timezone-aware. Define approved retention, deletion, legal-hold, and production recovery policies before production.
+All foreign keys use `ON DELETE RESTRICT` and `ON UPDATE RESTRICT`; physical deletion cannot cascade away application history. Project archive/close, project/application soft deletion, membership removal, question archive, and import cancellation are lifecycle operations. Deleting a project soft-deletes each active application, disables public intake, cancels queued/processing document jobs and pending evaluation items, and records an application deletion event for each affected application plus a project deletion event in the same database transaction. Deleting an application performs the same application-scoped cancellation. Evaluation batch/item cancellation is tracked separately; existing evaluation runs, resumes, answers, notes, interviews, communications and audit events remain unchanged. Reads and actions in active recruitment workflows exclude deleted records. An in-flight approved communication causes deletion to return a conflict until that provider attempt is reconciled. Local files remain in storage for historical retention; deletion does not purge bytes. Document, answer, profile snapshot, snapshot-document, configuration-version, status-history, note-revision, and audit updates/deletes are rejected by database triggers. Current manager notes remain editable but every edit stores the prior body in an immutable revision row. `created_at`/`updated_at` are timezone-aware. Define approved retention, deletion, legal-hold, and production recovery policies before production.
 ### Phase 2C application records and storage
 
 `application_documents` stores metadata only: tenant/application, document type, display filename, opaque storage key, PDF MIME type, byte count, lowercase SHA-256, optional uploading organization member, and creation time. Each new submission receives a new document record and storage key; bytes never enter PostgreSQL. `application_questions` belongs to one tenant/project with unique display order and type-specific options; Zod 4 validates the question contract. `application_answers` carries redundant organization/project keys so composite FKs ensure its application and question share both scopes. It records the exact question wording/type and JSONB answer value; absence is represented by no answer row; required public question answers reject empty strings and empty choice selections at the API boundary. The current schema allows one immutable current answer per application/question; revisions are intentionally deferred until an append-only answer-revision contract is designed.
@@ -433,15 +521,19 @@ All foreign keys use `ON DELETE RESTRICT` and `ON UPDATE RESTRICT`; physical del
 
 The local adapter is a single-machine development store, not backup or durable production object storage. Restrict filesystem access to the application account, back up separately, and establish malware scanning, retention/deletion, legal hold, encryption-at-rest and operational recovery before production. Uploaded bytes remain untrusted and are never executed, parsed, OCRed, or passed to Eve in Phase 2C. `delete` is an infrastructure primitive for controlled retention/orphan cleanup; it is not exposed as a manager or browser operation.
 
-Eveâ€™s workflow world stores execution state separately from product data. Locally, use Eveâ€™s documented local world for durable `eve start` verification, or the Postgres world against local PostgreSQL when configured. Keep workflow tables, credentials, pool sizing, backups and retention separate from product tables even if they share one local server. Production workflow world and hosting are deferred to final release.
+Eve’s workflow world stores execution state separately from product data. Locally, use Eve’s documented local world for durable `eve start` verification, or the Postgres world against local PostgreSQL when configured. Keep workflow tables, credentials, pool sizing, backups and retention separate from product tables even if they share one local server. Production workflow world and hosting are deferred to final release.
 
 ## Database and background processing
 
-Phase 2A adds `server/db/config.ts`, `client.ts`, `health-check.ts`, and `runtime.ts`. Phase 2B adds identity/recruitment tables; Phase 2C adds application documents, questions, answers, profile snapshots, and normalized snapshot-document references; Phase 2D adds persistent sessions and immutable audit events; Phase 3 adds versioned project configuration, import sessions/records, application notes/revisions, status history, and duplicate suggestions. Migrations `0000_powerful_james_howlett.sql` through `0005_large_vanisher.sql` establish the schema and PostgreSQL guards, including tenant-scoped audit resources and immutable Phase 3 history. `drizzle.config.ts` uses server-only `DATABASE_URL`; migrations are generated, reviewed, checked, and applied explicitly. PostgreSQL runs in local Docker Compose with a persistent named volume bound to loopback. Never migrate automatically on API startup or use `drizzle-kit push`.
+Phase 2A adds `server/db/config.ts`, `client.ts`, `health-check.ts`, and `runtime.ts`. Later phases add identity/recruitment tables, application documents/questions/answers/profile snapshots, persistent sessions and immutable audit events, versioned project configuration, imports/notes/status history/duplicate suggestions, resume processing, evaluations, shortlists, interviews, communications, and soft deletion. Migrations `0000_powerful_james_howlett.sql` through `0017_solid_micromacro.sql` establish the schema and PostgreSQL guards, including immutable application profiles and evaluation runs, append-only audit resources, application-scoped workflow records, lease/retry fields and deletion/cancellation state. `drizzle.config.ts` uses server-only `DATABASE_URL`; migrations are generated, reviewed, checked, and applied explicitly. PostgreSQL runs in local Docker Compose with a persistent named volume bound to loopback. Never migrate automatically on API startup or use `drizzle-kit push`.
 
 The runtime lazily initializes one bounded `pg` pool and one typed Drizzle client on API startup. Pool maximum and idle, connect, query and statement timeouts are environment-configurable and validated. On SIGINT/SIGTERM, the HTTP server closes before the pool is drained. Configuration failures are logged using variable names only; connectivity and pool logs omit connection strings, SQL and passwords. Route/database calls should use the shared Drizzle client. Future domain services must wrap related writes and audit records in `db.transaction(async tx => ...)`; propagate failures so the transaction rolls back. Keep external side effects outside open DB transactions and use explicit idempotency/outbox patterns when added.
 
-`npm run db:seed:local` is the explicit development-only identity bootstrap. `npm run db:sessions:cleanup` manually removes expired session rows; there is no cleanup worker. `npm run test:api` uses Node built-in tests for API/auth, storage, rate-limit, and Zod contract behavior. `npm run test:db` runs PostgreSQL schema, authorization, persistence, and Phase 3 public/private intake integration tests when `DATABASE_URL` is set. Fixtures use unique IDs or a rolled-back transaction; they never truncate shared tables or remove the Docker volume. Apply migrations and run `db:check`/`test:db` against both the existing development DB and a fresh temporary PostgreSQL 17 database. PostgreSQL is product source of truth; Eve durable workflow state remains separate. Redis/BullMQ is not used for Phase 3 intake.
+
+`npm run db:seed:local` is the explicit development-only identity bootstrap.
+`npm run db:sessions:cleanup` manually removes expired session rows; there is no cleanup worker.
+`npm run test:api` uses Node built-in tests for API/auth, storage, rate-limit, processing, evaluation, fairness, and Zod contract behavior.
+`npm run test:db` runs PostgreSQL schema, authorization, persistence, public/private intake, evaluation, fairness/audit, shortlist, interview, and communication integration tests when `DATABASE_URL` is set. Fixtures use unique IDs or a rolled-back transaction; they never truncate shared tables or remove the Docker volume. Before release, apply migrations and run `db:check`/`test:db` against both the existing development DB and an isolated, disposable PostgreSQL 17 container with no mounted volume. PostgreSQL is product source of truth; processing/evaluation workers use PostgreSQL leases and retry state; no Redis/BullMQ queue is used. Eve workflow state remains separate from product data.
 
 ## Inspected compatibility baseline
 
@@ -456,11 +548,69 @@ The runtime lazily initializes one bounded `pg` pool and one typed Drizzle clien
 
 1. Production authentication provider, external identity mapping and organization selection. Local persisted sessions and project authorization are implemented in Phase 2D but are not production authentication.
 2. Workflow-world schema/retention boundaries and whether to use the separate local PostgreSQL workflow world for durable verification. Product tables are separate from Eve's workflow state.
-3. Parser/OCR and malware scanning vendors, supported formats, limits, and correction UX.
+3. Malware scanning, retention/deletion policy, and the source-document correction UX. Phase 4 currently accepts PDF only and uses local Tesseract optionally.
 4. Rubric semantics, weighting, missing-data behavior, reviewer disagreement and fairness-monitoring approach.
 5. Duplicate matching thresholds and manager resolution rules.
 6. Google OAuth account model/scopes/token storage, invitation templates and failure recovery.
 7. `tel:` handoff or phone provider.
 8. Data and audit retention/deletion, model data-processing settings, and demographic monitoring policy.
-9. Whether independent OCR/ingestion processing warrants BullMQ.
+9. Whether OCR/ingestion needs a separate queue in a later scale phase; Phase 4 uses the PostgreSQL job queue and does not add Redis/BullMQ.
 10. Production hosting, production infrastructure, and production provider choices; explicitly defer these until final release after local completion and verification.
+
+## Phase 4: resume intelligence pipeline (implemented locally)
+
+Public submission and explicitly confirmed private import now create an application-scoped `document_processing_jobs` row in the same database transaction as the accepted application/document. Unconfirmed private import records do not enqueue work. Both paths then use the same Node worker, PDF extraction, OCR fallback, normalization, Eve schema extraction, provenance validation, and profile snapshot service.
+
+```mermaid
+flowchart LR
+  Intake[Public accepted submission or confirmed private import] --> Job[(PostgreSQL processing job)]
+  Job --> Claim[Lease and attempt claim with SKIP LOCKED]
+  Claim --> Storage[Verified local storage read and checksum]
+  Storage --> PDF[PDF.js per-page text extraction]
+  PDF --> Detect{Page has sufficient text?}
+  Detect -->|Yes| Normalize[Normalize while preserving page text]
+  Detect -->|No| OCR[Local Tesseract OCR per page]
+  OCR --> Normalize
+  Normalize --> Pages[(Per-attempt page text and OCR confidence)]
+  Pages --> Eve[Server-side Eve Client structured output]
+  Eve --> Validate[Zod schema and exact quote validation]
+  Validate --> Tx[Application lock and atomic persistence]
+  Tx --> Snapshot[(Immutable application profile snapshot)]
+  Tx --> Audit[(Tenant-scoped append-only audit)]
+  Tx --> UI[Authorized manager profile and evidence view]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> queued
+  queued --> processing: worker leases row
+  processing --> completed: all usable pages and profile persisted
+  processing --> partially_completed: OCR/AI/page or evidence gaps
+  processing --> queued: transient failure with attempts remaining
+  queued --> processing: retry poll or expired lease recovery
+  processing --> failed: permanent failure or retry budget exhausted
+  failed --> queued: manager retry creates a new job
+  completed --> queued: manager reprocess creates a new job
+```
+
+`document_processing_jobs` has a tenant/project/application/document composite key, an idempotency key unique within the tenant, a bounded attempt count, retry delay, lease owner/expiry, state/stage, and safe error code/message. The single-process local worker polls this database queue. `FOR UPDATE SKIP LOCKED` avoids duplicate claims across API processes; a ten-minute lease is renewed while processing and expires after a crash so another worker can resume. A new attempt writes new page rows. The processing job commits a single profile snapshot, its document link, its terminal state, and audit events in one transaction while locking the application to serialize per-application profile versions. A unique partial index prevents more than one snapshot per job. Reprocessing/retry creates a new job and never overwrites a prior snapshot. Page rows reject updates; snapshots reject updates and are append-only through application behavior. Physical cleanup remains an administrative retention operation and is not exposed in the UI.
+
+`server/processing/pdf-extractor.ts` uses `pdfjs-dist` 6.5.438 and `@napi-rs/canvas` 0.1.80 (both locally installed). It extracts each page, preserves useful line ordering, handles PDF.js password errors as `encrypted_pdf`, rejects malformed input and more than 100 pages, and caps each rendered page at 18 million pixels. The existing upload limit defaults to 20 MiB; the worker also rejects any read above 25 MiB. Scanned-page detection is per page (fewer than 24 text characters triggers OCR). OCR runs only against those pages. Original text and normalized text remain separately stored on per-attempt page records. Normalization uses NFKC and whitespace cleanup, and only removes repeated lines matching conservative page-number/resume/confidential boilerplate patterns; it does not remove email or URL lines.
+
+The local `TesseractOcrProvider` invokes `tesseract.exe` using `spawn` with `shell: false`, isolated temporary PNGs, bounded output, a timeout, and cleanup in `finally`. Missing Tesseract does not stop API startup or fail digital-only PDFs: affected scanned pages become failed and the job/profile is explicitly marked partial. No OCR success is claimed without returned text. See [local Windows OCR setup](docs/LOCAL_RESUME_PROCESSING.md). OCR confidence is retained when Tesseract returns word confidence.
+
+The backend imports Eve 1.10's documented `Client` from `eve/client`, creates a session with the shared Zod 4 `resumeProfileExtractionSchema` as `outputSchema`, and reads `delivery.result().data`. `EVE_BASE_URL` is server-side and defaults to the local Vite/Eve route. Eve local development auth admits this backend call in local development; production Eve service authentication remains unconfigured and is a release prerequisite. No credentials are exposed to React. A live local smoke call reached AI Gateway but the account currently returns customer_verification_required pending billing verification; model-produced extraction is therefore unverified and the worker uses its real partial-failure path. The root model ID in `agent/agent.ts` is unchanged. Eves built-in self-delegation tool is disabled (`tool: false`) for this extraction-only phase; there are no authored candidate-data tools. The server passes only normalized page text, never storage paths or database access, and refuses to invent model output when Eve is unavailable.
+
+The extraction schema asks for exact source quotes and page numbers for each field/item. The backend accepts only quotes found verbatim in normalized page text and calculates page-local character offsets. Unmatched claims are omitted and recorded as missing information. Every accepted document reference includes the immutable document row ID/version, page, extraction method, exact quote and span, plus OCR confidence when available. Explicit application answer provenance is supported by the shared evidence schema, but Phase 4 does not feed questionnaire answers into resume extraction. Deterministic email/phone recognition is kept minimal, requires a matching source substring, and is labeled `deterministic_fact`; the AI profile itself is informational and never a suitability decision. No protected-trait, personality, intelligence, proficiency, career-gap, scoring, ranking, shortlist, contact, or hiring inference is produced.
+
+New local APIs (all require the existing manager session, tenant context, and project authorization; state-changing calls additionally require same-origin validation):
+
+| Route | Behavior |
+|---|---|
+| `GET /api/applications/:applicationId/processing` | Returns that application�s processing jobs, per-page status/confidence, and linked historical profile snapshots. |
+| `POST /api/applications/:applicationId/documents/:documentId/process` | Explicitly starts a new profile-processing run for an application document. |
+| `POST /api/applications/:applicationId/processing/:jobId` | Manager retry for a retryable failed job; creates a new job and preserves the failed one. |
+
+The application detail page polls while a job is queued/processing, shows partial/failed states and actionable safe messages, renders extracted sections with evidence quotes and page numbers, and lists immutable profile versions. Retry/reprocess are manager actions; authorization is checked by the API service even if a client forges a request. Candidate decisions remain outside this phase.
+
+Phase 4 migrations `0006_peaceful_bloodstorm.sql` through `0009_broad_mimic.sql` add page processing and profile provenance. Phase 5 migrations `0010_slim_zombie.sql` and `0011_spotty_firelord.sql` add tenant/project-scoped rubric versions, explicit evaluation batches, pinned batch items, immutable runs, audit event types, and database triggers protecting snapshot/result history. The local database was upgraded in place; existing data and Docker volume were retained.

@@ -17,6 +17,7 @@ export const recruitmentProjects = pgTable("recruitment_projects", {
   publicId: uuid("public_id"),
   configuration: jsonb("configuration").$type<Record<string, unknown>>().notNull().default({}),
   publishedAt: timestamp("published_at", { withTimezone: true, mode: "date" }),
+  deletedAt: timestamp("deleted_at", { withTimezone: true, mode: "date" }),
   createdByUserId: uuid("created_by_user_id").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),

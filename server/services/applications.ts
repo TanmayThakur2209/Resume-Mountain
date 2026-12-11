@@ -6,12 +6,16 @@ import { AuthorizationService } from "../auth/authorization-service.ts";
 import { PostgresProjectMembershipRepository } from "../db/repositories/project-memberships.ts";
 import { getDatabase } from "../db/client.ts";
 import { applications } from "../db/schema/applications.ts";
-import { applicationAnswers, applicationDocuments, applicationProfileSnapshots, applicationQuestions } from "../db/schema/application-data.ts";
+import { applicationAnswers, applicationDocuments, applicationProfileSnapshots, applicationQuestions, documentProcessingJobs } from "../db/schema/application-data.ts";
 import { candidates } from "../db/schema/candidates.ts";
 import { applicationNoteRevisions, applicationNotes, applicationStatusHistory, applicationImportRecords, applicationImportSessions, candidateDuplicateSuggestions } from "../db/schema/recruitment.ts";
 import { projectConfigurationVersions } from "../db/schema/project-configurations.ts";
 import { organizationMemberships } from "../db/schema/memberships.ts";
 import { recruitmentProjects } from "../db/schema/projects.ts";
+import { communications } from "../db/schema/communications.ts";
+import { evaluationBatchItems } from "../db/schema/evaluations.ts";
+import { projectMemberships } from "../db/schema/project-memberships.ts";
+import { refreshEvaluationBatchStatus } from "./evaluation-batch-state.ts";
 import { insertAuditEvent } from "../audit/service.ts";
 import { ApiError } from "../lib/api-error.ts";
 import { validateAnswerValue, applicationQuestionInputSchema } from "../../shared/schemas/application-data.ts";
@@ -54,7 +58,7 @@ export class ApplicationService {
     const query = applicationListQuerySchema.parse(rawQuery);
     if (!query.projectId) throw new ApiError(400, "project_required", "Choose a recruitment project to view applications.");
     await this.assertProjectAccess(session, query.projectId, "view");
-    const conditions = [eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, query.projectId)];
+    const conditions = [eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, query.projectId), isNull(applications.deletedAt)];
     if (query.status) conditions.push(eq(applications.status, query.status));
     if (query.source) conditions.push(eq(applications.source, query.source));
     if (query.search) conditions.push(sql`(${ilike(candidates.fullName, `%${query.search}%`)} or ${ilike(candidates.email, `%${query.search}%`)})`);
@@ -73,11 +77,13 @@ export class ApplicationService {
   }
 
   async details(session: AuthSession, applicationId: string) {
-    const [application] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).limit(1);
+    const [application] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).limit(1);
     if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
     await this.assertProjectAccess(session, application.projectId, "view");
     const [candidate] = await this.database.select().from(candidates).where(and(eq(candidates.organizationId, session.user.tenantId), eq(candidates.id, application.candidateId))).limit(1);
-    const [project] = await this.database.select({ id: recruitmentProjects.id, name: recruitmentProjects.name, status: recruitmentProjects.status, recruitmentMode: recruitmentProjects.recruitmentMode }).from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, application.projectId))).limit(1);
+    const [project] = await this.database.select({ id: recruitmentProjects.id, name: recruitmentProjects.name, status: recruitmentProjects.status, recruitmentMode: recruitmentProjects.recruitmentMode, currentUserProjectRole: projectMemberships.role }).from(recruitmentProjects)
+      .leftJoin(projectMemberships, and(eq(projectMemberships.organizationId, recruitmentProjects.organizationId), eq(projectMemberships.projectId, recruitmentProjects.id), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active")))
+      .where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, application.projectId))).limit(1);
     const documents = await this.database.select({ id: applicationDocuments.id, originalFilename: applicationDocuments.originalFilename, documentType: applicationDocuments.documentType, fileSizeBytes: applicationDocuments.fileSizeBytes, createdAt: applicationDocuments.createdAt }).from(applicationDocuments).where(and(eq(applicationDocuments.organizationId, session.user.tenantId), eq(applicationDocuments.applicationId, applicationId))).orderBy(desc(applicationDocuments.createdAt));
     const answers = await this.database.select({ id: applicationAnswers.id, questionId: applicationAnswers.questionId, questionText: applicationAnswers.questionTextSnapshot, questionType: applicationAnswers.questionTypeSnapshot, value: applicationAnswers.answerValue, createdAt: applicationAnswers.createdAt }).from(applicationAnswers).where(and(eq(applicationAnswers.organizationId, session.user.tenantId), eq(applicationAnswers.applicationId, applicationId)));
     const notes = await this.database.select().from(applicationNotes).where(and(eq(applicationNotes.organizationId, session.user.tenantId), eq(applicationNotes.applicationId, applicationId))).orderBy(desc(applicationNotes.createdAt));
@@ -91,13 +97,13 @@ export class ApplicationService {
 
   async changeStatus(session: AuthSession, applicationId: string, rawInput: unknown) {
     const { status } = statusChangeSchema.parse(rawInput);
-    const [existing] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).limit(1);
+    const [existing] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).limit(1);
     if (!existing) throw new ApiError(404, "application_not_found", "The application was not found.");
     await this.assertProjectAccess(session, existing.projectId, "manage");
     if (existing.status === status) return existing;
     if (!transitions[existing.status]?.includes(status)) throw new ApiError(409, "invalid_application_transition", `Cannot change application status from ${existing.status} to ${status}.`);
     return this.database.transaction(async (tx) => {
-      const [locked] = await tx.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).for("update").limit(1);
+      const [locked] = await tx.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).for("update").limit(1);
       if (!locked || locked.status !== existing.status) throw new ApiError(409, "application_changed", "The application changed during your request. Refresh and try again.");
       const [updated] = await tx.update(applications).set({ status, updatedAt: new Date() }).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).returning();
       await tx.insert(applicationStatusHistory).values({ organizationId: session.user.tenantId, projectId: existing.projectId, applicationId, fromStatus: existing.status, toStatus: status, actorType: "user", actorUserId: session.user.userId });
@@ -106,12 +112,37 @@ export class ApplicationService {
     });
   }
 
-  async createNote(session: AuthSession, applicationId: string, rawInput: unknown) {
-    const { body } = noteInputSchema.parse(rawInput);
+  async delete(session: AuthSession, applicationId: string) {
     const [application] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).limit(1);
     if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
     await this.assertProjectAccess(session, application.projectId, "manage");
+    if (application.deletedAt) return { id: applicationId, deleted: true, alreadyDeleted: true };
     return this.database.transaction(async (tx) => {
+      const [locked] = await tx.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).for("update").limit(1);
+      if (!locked) throw new ApiError(404, "application_not_found", "The application was not found.");
+      if (locked.deletedAt) return { id: applicationId, deleted: true, alreadyDeleted: true };
+      const [inFlight] = await tx.select({ id: communications.id }).from(communications).where(and(eq(communications.organizationId, session.user.tenantId), eq(communications.applicationId, applicationId), eq(communications.status, "sending"))).limit(1);
+      if (inFlight) throw new ApiError(409, "communication_in_progress", "Wait for the approved communication attempt to finish before deleting this application.");
+      const now = new Date();
+      await tx.update(applications).set({ deletedAt: now, updatedAt: now }).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt)));
+      await tx.update(documentProcessingJobs).set({ status: "cancelled", leaseOwner: null, leaseExpiresAt: null, completedAt: now, updatedAt: now })
+        .where(and(eq(documentProcessingJobs.organizationId, session.user.tenantId), eq(documentProcessingJobs.applicationId, applicationId), inArray(documentProcessingJobs.status, ["queued", "processing"])));
+      const cancelledItems = await tx.update(evaluationBatchItems).set({ status: "cancelled", leaseOwner: null, leaseExpiresAt: null, updatedAt: now })
+        .where(and(eq(evaluationBatchItems.organizationId, session.user.tenantId), eq(evaluationBatchItems.applicationId, applicationId), inArray(evaluationBatchItems.status, ["queued", "processing", "retryable_failure"]))).returning({ batchId: evaluationBatchItems.batchId });
+      for (const batchId of new Set(cancelledItems.map(row => row.batchId))) await refreshEvaluationBatchStatus(tx, session.user.tenantId, batchId);
+      await insertAuditEvent(tx, { eventType: "application.deleted", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "application", resourceId: applicationId, metadata: { projectId: application.projectId } });
+      return { id: applicationId, deleted: true, alreadyDeleted: false };
+    });
+  }
+
+  async createNote(session: AuthSession, applicationId: string, rawInput: unknown) {
+    const { body } = noteInputSchema.parse(rawInput);
+    const [application] = await this.database.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).limit(1);
+    if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
+    await this.assertProjectAccess(session, application.projectId, "manage");
+    return this.database.transaction(async (tx) => {
+      const [activeApplication] = await tx.select({ id: applications.id }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).for("update").limit(1);
+      if (!activeApplication) throw new ApiError(404, "application_not_found", "The application was not found.");
       const [note] = await tx.insert(applicationNotes).values({ organizationId: session.user.tenantId, projectId: application.projectId, applicationId, authorUserId: session.user.userId, body }).returning();
       await insertAuditEvent(tx, { eventType: "application.note_created", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "application", resourceId: applicationId, metadata: { noteId: note!.id } });
       return note;
@@ -120,10 +151,15 @@ export class ApplicationService {
 
   async updateNote(session: AuthSession, applicationId: string, noteId: string, rawInput: unknown) {
     const { body } = noteInputSchema.parse(rawInput);
+    const [application] = await this.database.select({ projectId: applications.projectId }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).limit(1);
+    if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
+    await this.assertProjectAccess(session, application.projectId, "manage");
     const [note] = await this.database.select().from(applicationNotes).where(and(eq(applicationNotes.organizationId, session.user.tenantId), eq(applicationNotes.applicationId, applicationId), eq(applicationNotes.id, noteId))).limit(1);
     if (!note) throw new ApiError(404, "note_not_found", "The application note was not found.");
     await this.assertProjectAccess(session, note.projectId, "manage");
     return this.database.transaction(async (tx) => {
+      const [activeApplication] = await tx.select({ id: applications.id }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).for("update").limit(1);
+      if (!activeApplication) throw new ApiError(404, "application_not_found", "The application was not found.");
       const [locked] = await tx.select().from(applicationNotes).where(and(eq(applicationNotes.organizationId, session.user.tenantId), eq(applicationNotes.id, noteId))).for("update").limit(1);
       if (!locked) throw new ApiError(404, "note_not_found", "The application note was not found.");
       await tx.insert(applicationNoteRevisions).values({ organizationId: session.user.tenantId, projectId: note.projectId, applicationId, noteId, previousBody: locked.body, editedByUserId: session.user.userId });
@@ -139,9 +175,9 @@ export class ApplicationService {
     if (!suggestion) throw new ApiError(404, "duplicate_suggestion_not_found", "The duplicate suggestion was not found or has already been reviewed.");
     await this.assertProjectAccess(session, suggestion.projectId, "manage");
     return this.database.transaction(async (tx) => {
+      const [activeApplication] = await tx.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, suggestion.applicationId), eq(applications.projectId, suggestion.projectId), isNull(applications.deletedAt))).for("update").limit(1);
+      if (!activeApplication) throw new ApiError(404, "application_not_found", "The application was not found.");
       if (decision === "confirmed") {
-        const [application] = await tx.select().from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, suggestion.applicationId), eq(applications.projectId, suggestion.projectId))).for("update").limit(1);
-        if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
         const [existingInProject] = await tx.select({ id: applications.id }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, suggestion.projectId), eq(applications.candidateId, suggestion.possibleCandidateId), sql`${applications.id} <> ${suggestion.applicationId}`)).limit(1);
         if (existingInProject) throw new ApiError(409, "candidate_already_applied", "The matched candidate already has an application for this project. The applications were left unchanged.");
         await tx.update(applications).set({ candidateId: suggestion.possibleCandidateId, updatedAt: new Date() }).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, suggestion.applicationId)));
@@ -157,7 +193,7 @@ export class ApplicationService {
   async getDocument(session: AuthSession, applicationId: string, documentId: string) {
     const [row] = await this.database.select().from(applicationDocuments).where(and(eq(applicationDocuments.organizationId, session.user.tenantId), eq(applicationDocuments.applicationId, applicationId), eq(applicationDocuments.id, documentId))).limit(1);
     if (!row) throw new ApiError(404, "document_not_found", "The resume document was not found.");
-    const [application] = await this.database.select({ projectId: applications.projectId }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId))).limit(1);
+    const [application] = await this.database.select({ projectId: applications.projectId }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.id, applicationId), isNull(applications.deletedAt))).limit(1);
     if (!application) throw new ApiError(404, "application_not_found", "The application was not found.");
     await this.assertProjectAccess(session, application.projectId, "view");
     return { row, stream: await this.storage.get(row.storageKey, row.sha256Checksum) };
@@ -165,7 +201,7 @@ export class ApplicationService {
 
   async submitPublic(publicId: string, rawInput: unknown) {
     const input = publicApplicationSchema.parse(rawInput);
-    const [project] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.publicId, publicId), eq(recruitmentProjects.recruitmentMode, "public"), eq(recruitmentProjects.status, "active"))).limit(1);
+    const [project] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.publicId, publicId), eq(recruitmentProjects.recruitmentMode, "public"), eq(recruitmentProjects.status, "active"), isNull(recruitmentProjects.deletedAt))).limit(1);
     if (!project) throw new ApiError(404, "job_not_found", "This public job is unavailable.");
     const configuration = project.configuration as { applicationDeadline?: string | null };
     if (configuration.applicationDeadline && new Date(configuration.applicationDeadline).getTime() < Date.now()) throw new ApiError(410, "application_closed", "Applications are no longer being accepted for this job.");
@@ -176,28 +212,34 @@ export class ApplicationService {
     const fileBuffer = decodeBase64(input.resume.base64);
     const resumeChecksum = sha256(fileBuffer);
     const checksum = requestChecksum({ name: input.name, email: input.email, phone: input.phone, answers: input.answers, configurationVersion: input.configurationVersion, resumeChecksum });
-    const [existingKey] = await this.database.select().from(applications).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), eq(applications.idempotencyKey, input.idempotencyKey))).limit(1);
+    const [existingKey] = await this.database.select().from(applications).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), eq(applications.idempotencyKey, input.idempotencyKey), isNull(applications.deletedAt))).limit(1);
     if (existingKey) {
       if (existingKey.requestChecksum !== checksum) throw new ApiError(409, "idempotency_conflict", "This submission key has already been used for different application data.");
       return { confirmationReference: existingKey.publicReference, alreadySubmitted: true };
     }
     const email = normalizeEmail(input.email)!;
     const phone = normalizePhone(input.phone);
-    const existingEmailApplication = await this.database.select({ id: applications.id }).from(applications).innerJoin(candidates, and(eq(candidates.organizationId, applications.organizationId), eq(candidates.id, applications.candidateId))).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), eq(candidates.normalizedEmail, email))).limit(1);
+    const existingEmailApplication = await this.database.select({ id: applications.id }).from(applications).innerJoin(candidates, and(eq(candidates.organizationId, applications.organizationId), eq(candidates.id, applications.candidateId))).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), isNull(applications.deletedAt), eq(candidates.normalizedEmail, email))).limit(1);
     if (existingEmailApplication.length) throw new ApiError(409, "application_already_received", "An application using this email has already been received for this job.");
     const stored = await this.storage.put({ stream: Readable.from([fileBuffer]), originalFilename: input.resume.filename, claimedMimeType: input.resume.mimeType });
     try {
-      return await this.database.transaction(async (tx) => {
+      const result = await this.database.transaction(async (tx) => {
         const [locked] = await tx.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, project.organizationId), eq(recruitmentProjects.id, project.id))).for("update").limit(1);
-        if (!locked || locked.status !== "active" || locked.recruitmentMode !== "public") throw new ApiError(409, "job_unavailable", "This job is no longer accepting applications.");
+        if (!locked || locked.deletedAt || locked.status !== "active" || locked.recruitmentMode !== "public") throw new ApiError(409, "job_unavailable", "This job is no longer accepting applications.");
         const lockedConfiguration = locked.configuration as { applicationDeadline?: string | null };
         if (lockedConfiguration.applicationDeadline && new Date(lockedConfiguration.applicationDeadline).getTime() < Date.now()) throw new ApiError(410, "application_closed", "Applications are no longer being accepted for this job.");
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`${project.organizationId}:${project.id}:${email}`}, 0))`);
-        const [emailApplication] = await tx.select({ id: applications.id }).from(applications).innerJoin(candidates, and(eq(candidates.organizationId, applications.organizationId), eq(candidates.id, applications.candidateId))).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), eq(candidates.normalizedEmail, email))).limit(1);
+        const [sameRequest] = await tx.select().from(applications).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), eq(applications.idempotencyKey, input.idempotencyKey), isNull(applications.deletedAt))).limit(1);
+        if (sameRequest) {
+          if (sameRequest.requestChecksum !== checksum) throw new ApiError(409, "idempotency_conflict", "This submission key has already been used for different application data.");
+          return { confirmationReference: sameRequest.publicReference, alreadySubmitted: true };
+        }
+        const [emailApplication] = await tx.select({ id: applications.id }).from(applications).innerJoin(candidates, and(eq(candidates.organizationId, applications.organizationId), eq(candidates.id, applications.candidateId))).where(and(eq(applications.organizationId, project.organizationId), eq(applications.projectId, project.id), isNull(applications.deletedAt), eq(candidates.normalizedEmail, email))).limit(1);
         if (emailApplication) throw new ApiError(409, "application_already_received", "An application using this email has already been received for this job.");
         const [candidate] = await tx.insert(candidates).values({ organizationId: project.organizationId, fullName: input.name, email: input.email.trim(), normalizedEmail: email, phone: input.phone?.trim() ?? null, normalizedPhone: phone }).returning();
         const [application] = await tx.insert(applications).values({ organizationId: project.organizationId, projectId: project.id, candidateId: candidate!.id, source: "public_application", configurationVersion: version.version, idempotencyKey: input.idempotencyKey, requestChecksum: checksum }).returning();
         const [document] = await tx.insert(applicationDocuments).values({ organizationId: project.organizationId, applicationId: application!.id, documentType: "resume", originalFilename: stored.originalFilename, storageKey: stored.storageKey, mimeType: stored.mimeType, fileSizeBytes: stored.fileSizeBytes, sha256Checksum: stored.sha256Checksum, uploadedByUserId: null }).returning();
+        const [processingJob] = await tx.insert(documentProcessingJobs).values({ organizationId: project.organizationId, projectId: project.id, applicationId: application!.id, documentId: document!.id, idempotencyKey: `initial:${document!.id}:${document!.sha256Checksum}`, pipelineVersion: "resume-pipeline-v1" }).returning();
         for (const answer of input.answers) {
           const question = questionSnapshot.find((item) => item.id === answer.questionId)!;
           await tx.insert(applicationAnswers).values({ organizationId: project.organizationId, projectId: project.id, applicationId: application!.id, questionId: question.id, questionTextSnapshot: question.questionText, questionTypeSnapshot: question.questionType, answerValue: answer.value as string | string[] | boolean });
@@ -205,9 +247,12 @@ export class ApplicationService {
         await tx.insert(applicationStatusHistory).values({ organizationId: project.organizationId, projectId: project.id, applicationId: application!.id, fromStatus: null, toStatus: "received", actorType: "system", actorUserId: null });
         await insertAuditEvent(tx, { eventType: "application.submitted", organizationId: project.organizationId, actorType: "system", actorUserId: null, resourceType: "application", resourceId: application!.id, metadata: { source: "public_application" } });
         await insertAuditEvent(tx, { eventType: "application.document_uploaded", organizationId: project.organizationId, actorType: "system", actorUserId: null, resourceType: "application_document", resourceId: document!.id, metadata: { documentType: "resume", fileSizeBytes: stored.fileSizeBytes } });
+        await insertAuditEvent(tx, { eventType: "application.document_processing_requested", organizationId: project.organizationId, actorType: "system", actorUserId: null, resourceType: "document_processing_job", resourceId: processingJob!.id, metadata: { source: "public_submission" } });
         await this.createDuplicateSuggestions(tx, { organizationId: project.organizationId, projectId: project.id, applicationId: application!.id, candidateId: candidate!.id, email, phone, actor: "system" });
         return { confirmationReference: application!.publicReference, alreadySubmitted: false };
       });
+      if (result.alreadySubmitted) await this.storage.delete(stored.storageKey).catch(() => console.error(JSON.stringify({ type: "storage_compensation_failed", operation: "public_idempotent_replay", storageKey: stored.storageKey })));
+      return result;
     } catch (error) {
       await this.storage.delete(stored.storageKey).catch(() => console.error(JSON.stringify({ type: "storage_compensation_failed", operation: "public_submission", storageKey: stored.storageKey })));
       if (error instanceof ApiError) throw error;
@@ -234,12 +279,13 @@ export class ApplicationService {
     await this.assertProjectAccess(session, projectId, "manage");
     const [importSession] = await this.database.select().from(applicationImportSessions).where(and(eq(applicationImportSessions.organizationId, session.user.tenantId), eq(applicationImportSessions.projectId, projectId), eq(applicationImportSessions.id, importSessionId), eq(applicationImportSessions.status, "open"))).limit(1);
     if (!importSession) throw new ApiError(404, "import_session_not_found", "The open import session was not found.");
+    const bytes = decodeBase64(input.base64);
+    const checksum = sha256(bytes);
     const [existing] = await this.database.select().from(applicationImportRecords).where(and(eq(applicationImportRecords.organizationId, session.user.tenantId), eq(applicationImportRecords.importSessionId, importSessionId), eq(applicationImportRecords.uploadKey, input.uploadKey))).limit(1);
     if (existing) {
-      if (existing.originalFilename !== input.filename) throw new ApiError(409, "upload_key_conflict", "This upload retry key belongs to a different file.");
+      if (existing.originalFilename !== input.filename || existing.sha256Checksum !== checksum) throw new ApiError(409, "upload_key_conflict", "This upload retry key belongs to a different file.");
       return existing;
     }
-    const bytes = decodeBase64(input.base64);
     const stored = await this.storage.put({ stream: Readable.from([bytes]), originalFilename: input.filename, claimedMimeType: input.mimeType });
     try {
       const [created] = await this.database.insert(applicationImportRecords).values({ organizationId: session.user.tenantId, projectId, importSessionId, uploadKey: input.uploadKey, originalFilename: stored.originalFilename, storageKey: stored.storageKey, fileSizeBytes: stored.fileSizeBytes, sha256Checksum: stored.sha256Checksum }).returning();
@@ -328,7 +374,7 @@ export class ApplicationService {
     return this.database.transaction(async (tx) => {
       const [importSession] = await tx.select().from(applicationImportSessions).where(and(eq(applicationImportSessions.organizationId, session.user.tenantId), eq(applicationImportSessions.projectId, projectId), eq(applicationImportSessions.id, importSessionId))).for("update").limit(1);
       if (!importSession || importSession.status !== "open") throw new ApiError(409, "import_session_closed", "This import session was already confirmed or cancelled.");
-      const [project] = await tx.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId))).limit(1);
+      const [project] = await tx.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId), isNull(recruitmentProjects.deletedAt))).for("update").limit(1);
       if (!project || project.recruitmentMode !== "private" || ["closed", "archived"].includes(project.status)) throw new ApiError(409, "private_project_closed", "This private project is no longer accepting imports.");
       const [latest] = await tx.select({ version: max(projectConfigurationVersions.version) }).from(projectConfigurationVersions).where(and(eq(projectConfigurationVersions.organizationId, session.user.tenantId), eq(projectConfigurationVersions.projectId, projectId)));
       const results = [];
@@ -345,6 +391,7 @@ export class ApplicationService {
         if (prior) throw new ApiError(409, "candidate_already_applied", "A selected candidate already has an application for this project. Review the import and choose a different candidate or discard the file.");
         const [application] = await tx.insert(applications).values({ organizationId: session.user.tenantId, projectId, candidateId, source: "private_upload", sourceInformation: record.sourceInformation, configurationVersion: latest?.version ?? null }).returning();
         const [document] = await tx.insert(applicationDocuments).values({ organizationId: session.user.tenantId, applicationId: application!.id, documentType: "resume", originalFilename: record.originalFilename, storageKey: record.storageKey, mimeType: "application/pdf", fileSizeBytes: record.fileSizeBytes, sha256Checksum: record.sha256Checksum, uploadedByUserId: session.user.userId }).returning();
+        const [processingJob] = await tx.insert(documentProcessingJobs).values({ organizationId: session.user.tenantId, projectId, applicationId: application!.id, documentId: document!.id, requestedByUserId: session.user.userId, idempotencyKey: `initial:${document!.id}:${document!.sha256Checksum}`, pipelineVersion: "resume-pipeline-v1" }).returning();
         await tx.insert(applicationStatusHistory).values({ organizationId: session.user.tenantId, projectId, applicationId: application!.id, fromStatus: null, toStatus: "received", actorType: "user", actorUserId: session.user.userId });
         if (record.managerNotes?.trim()) {
           const [note] = await tx.insert(applicationNotes).values({ organizationId: session.user.tenantId, projectId, applicationId: application!.id, authorUserId: session.user.userId, body: record.managerNotes }).returning();
@@ -352,6 +399,7 @@ export class ApplicationService {
         }
         await insertAuditEvent(tx, { eventType: "application.imported", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "application", resourceId: application!.id, metadata: { source: "private_upload" } });
         await insertAuditEvent(tx, { eventType: "application.document_uploaded", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "application_document", resourceId: document!.id, metadata: { documentType: "resume", fileSizeBytes: record.fileSizeBytes } });
+        await insertAuditEvent(tx, { eventType: "application.document_processing_requested", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "document_processing_job", resourceId: processingJob!.id, metadata: { source: "private_import" } });
         const matches = await this.createDuplicateSuggestions(tx, { organizationId: session.user.tenantId, projectId, applicationId: application!.id, candidateId, email: record.normalizedEmail, phone: record.normalizedPhone, actor: "user", actorUserId: session.user.userId });
         for (const suggestion of matches) await insertAuditEvent(tx, { eventType: "candidate.duplicate_suggested", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "candidate_duplicate_suggestion", resourceId: suggestion.id, metadata: { signal: suggestion.signal } });
         await tx.update(applicationImportRecords).set({ status: "imported", applicationId: application!.id, updatedAt: new Date() }).where(and(eq(applicationImportRecords.organizationId, session.user.tenantId), eq(applicationImportRecords.id, record.id)));

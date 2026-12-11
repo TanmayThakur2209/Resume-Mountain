@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, count, desc, eq, ilike, inArray, max, sql } from "drizzle-orm";
+import { and, count, desc, eq, ilike, inArray, isNull, max, sql } from "drizzle-orm";
 import { z } from "zod";
 import type { AuthSession } from "../auth/types.ts";
 import { AuthorizationService } from "../auth/authorization-service.ts";
@@ -13,6 +13,13 @@ import { projectConfigurationVersions } from "../db/schema/project-configuration
 import { recruitmentProjects } from "../db/schema/projects.ts";
 import { applications } from "../db/schema/applications.ts";
 import { candidates } from "../db/schema/candidates.ts";
+import { organizationMemberships } from "../db/schema/memberships.ts";
+import { organizations } from "../db/schema/organizations.ts";
+import { users } from "../db/schema/users.ts";
+import { communications } from "../db/schema/communications.ts";
+import { documentProcessingJobs } from "../db/schema/application-data.ts";
+import { evaluationBatchItems } from "../db/schema/evaluations.ts";
+import { refreshEvaluationBatchStatus } from "./evaluation-batch-state.ts";
 import { getDatabase } from "../db/client.ts";
 
 const defaultConfiguration = {
@@ -44,7 +51,7 @@ export class ProjectService {
 
   async list(session: AuthSession, rawQuery: unknown) {
     const query = projectListQuerySchema.parse(rawQuery);
-    const filters = [eq(recruitmentProjects.organizationId, session.user.tenantId), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active")];
+    const filters = [eq(recruitmentProjects.organizationId, session.user.tenantId), isNull(recruitmentProjects.deletedAt), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active")];
     if (query.search) filters.push(ilike(recruitmentProjects.name, `%${query.search.replaceAll("%", "\\%").replaceAll("_", "\\_")}%`));
     if (query.status) filters.push(eq(recruitmentProjects.status, query.status));
     if (query.mode) filters.push(eq(recruitmentProjects.recruitmentMode, query.mode));
@@ -55,7 +62,7 @@ export class ProjectService {
     const [total] = await this.database.select({ total: count() }).from(recruitmentProjects)
       .innerJoin(projectMemberships, and(eq(projectMemberships.organizationId, recruitmentProjects.organizationId), eq(projectMemberships.projectId, recruitmentProjects.id))).where(and(...filters));
     const withCounts = await Promise.all(projects.map(async (project) => {
-      const [applicationsCount] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id)));
+      const [applicationsCount] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id), isNull(applications.deletedAt)));
       return { ...project, applicationCount: applicationsCount?.value ?? 0 };
     }));
     return { items: withCounts, total: total?.total ?? 0, page: query.page, pageSize: query.pageSize };
@@ -64,20 +71,20 @@ export class ProjectService {
   async dashboardSummary(session: AuthSession) {
     const visible = await this.database.select({ id: recruitmentProjects.id, name: recruitmentProjects.name, mode: recruitmentProjects.recruitmentMode, status: recruitmentProjects.status, updatedAt: recruitmentProjects.updatedAt }).from(recruitmentProjects)
       .innerJoin(projectMemberships, and(eq(projectMemberships.organizationId, recruitmentProjects.organizationId), eq(projectMemberships.projectId, recruitmentProjects.id)))
-      .where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active")));
+      .where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), isNull(recruitmentProjects.deletedAt), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active")));
     if (!visible.length) return { activeProjects: 0, totalApplications: 0, awaitingReview: 0, shortlisted: 0, recentProjects: [], recentApplications: [] };
     const ids = visible.map(project => project.id);
-    const counts = await this.database.select({ status: applications.status, total: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), inArray(applications.projectId, ids))).groupBy(applications.status);
+    const counts = await this.database.select({ status: applications.status, total: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), inArray(applications.projectId, ids), isNull(applications.deletedAt))).groupBy(applications.status);
     const countByStatus = new Map(counts.map(row => [row.status, row.total]));
     const totalApplications = counts.reduce((sum, row) => sum + row.total, 0);
     const recentProjects = await Promise.all(visible.sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime()).slice(0, 4).map(async project => {
-      const [total] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id)));
+      const [total] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id), isNull(applications.deletedAt)));
       return { ...project, applicationCount: total?.value ?? 0 };
     }));
     const recentApplications = await this.database.select({ id: applications.id, status: applications.status, appliedAt: applications.appliedAt, candidateName: candidates.fullName, projectId: recruitmentProjects.id, projectName: recruitmentProjects.name })
       .from(applications).innerJoin(candidates, and(eq(candidates.organizationId, applications.organizationId), eq(candidates.id, applications.candidateId)))
       .innerJoin(recruitmentProjects, and(eq(recruitmentProjects.organizationId, applications.organizationId), eq(recruitmentProjects.id, applications.projectId)))
-      .where(and(eq(applications.organizationId, session.user.tenantId), inArray(applications.projectId, ids))).orderBy(desc(applications.appliedAt)).limit(5);
+      .where(and(eq(applications.organizationId, session.user.tenantId), inArray(applications.projectId, ids), isNull(applications.deletedAt), isNull(recruitmentProjects.deletedAt))).orderBy(desc(applications.appliedAt)).limit(5);
     return {
       activeProjects: visible.filter(project => project.status === "active").length,
       totalApplications,
@@ -111,7 +118,7 @@ export class ProjectService {
     const [project] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId))).limit(1);
     if (!project) throw new ApiError(404, "project_not_found", "The recruitment project was not found.");
     const questions = await this.database.select().from(applicationQuestions).where(and(eq(applicationQuestions.organizationId, session.user.tenantId), eq(applicationQuestions.projectId, project.id), sql`${applicationQuestions.archivedAt} is null`)).orderBy(applicationQuestions.displayOrder);
-    const [total] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id)));
+    const [total] = await this.database.select({ value: count() }).from(applications).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, project.id), isNull(applications.deletedAt)));
     const [version] = await this.database.select({ value: max(projectConfigurationVersions.version) }).from(projectConfigurationVersions).where(and(eq(projectConfigurationVersions.organizationId, session.user.tenantId), eq(projectConfigurationVersions.projectId, project.id)));
     const [membership] = await this.database.select({ role: projectMemberships.role }).from(projectMemberships).where(and(eq(projectMemberships.organizationId, session.user.tenantId), eq(projectMemberships.projectId, project.id), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active"))).limit(1);
     const members = await this.database.select({ id: projectMemberships.id, userId: projectMemberships.userId, role: projectMemberships.role, status: projectMemberships.status }).from(projectMemberships).where(and(eq(projectMemberships.organizationId, session.user.tenantId), eq(projectMemberships.projectId, project.id), eq(projectMemberships.status, "active")));
@@ -162,6 +169,44 @@ export class ProjectService {
       else await insertAuditEvent(tx, { eventType: "project.updated", ...eventActor, metadata: { changedFields: ["status"] } });
       return updated;
     });
+  }
+
+  async delete(session: AuthSession, projectId: string) {
+    const [known] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId))).limit(1);
+    if (!known) throw new ApiError(404, "project_not_found", "The recruitment project was not found.");
+    if (known.deletedAt) {
+      await this.assertDeletedProjectManager(session, projectId);
+      return { id: projectId, deleted: true, alreadyDeleted: true };
+    }
+    await this.assertProjectAccess(session, projectId, "manage");
+    return this.database.transaction(async (tx) => {
+      const [project] = await tx.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId))).for("update").limit(1);
+      if (!project) throw new ApiError(404, "project_not_found", "The recruitment project was not found.");
+      if (project.deletedAt) return { id: projectId, deleted: true, alreadyDeleted: true };
+      const [inFlight] = await tx.select({ id: communications.id }).from(communications).where(and(eq(communications.organizationId, session.user.tenantId), eq(communications.projectId, projectId), eq(communications.status, "sending"))).limit(1);
+      if (inFlight) throw new ApiError(409, "communication_in_progress", "Wait for approved communication attempts to finish before deleting this project.");
+      const now = new Date();
+      const deletedApplications = await tx.update(applications).set({ deletedAt: now, updatedAt: now }).where(and(eq(applications.organizationId, session.user.tenantId), eq(applications.projectId, projectId), isNull(applications.deletedAt))).returning({ id: applications.id });
+      const applicationIds = deletedApplications.map(({ id }) => id);
+      if (applicationIds.length) {
+        await tx.update(documentProcessingJobs).set({ status: "cancelled", leaseOwner: null, leaseExpiresAt: null, completedAt: now, updatedAt: now }).where(and(eq(documentProcessingJobs.organizationId, session.user.tenantId), inArray(documentProcessingJobs.applicationId, applicationIds), inArray(documentProcessingJobs.status, ["queued", "processing"])));
+        const cancelledItems = await tx.update(evaluationBatchItems).set({ status: "cancelled", leaseOwner: null, leaseExpiresAt: null, updatedAt: now }).where(and(eq(evaluationBatchItems.organizationId, session.user.tenantId), inArray(evaluationBatchItems.applicationId, applicationIds), inArray(evaluationBatchItems.status, ["queued", "processing", "retryable_failure"]))).returning({ batchId: evaluationBatchItems.batchId });
+        for (const batchId of new Set(cancelledItems.map(row => row.batchId))) await refreshEvaluationBatchStatus(tx, session.user.tenantId, batchId);
+      }
+      for (const application of deletedApplications) await insertAuditEvent(tx, { eventType: "application.deleted", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "application", resourceId: application.id, metadata: { projectId } });
+      await tx.update(recruitmentProjects).set({ deletedAt: now, status: "archived", publishedAt: null, updatedAt: now }).where(and(eq(recruitmentProjects.organizationId, session.user.tenantId), eq(recruitmentProjects.id, projectId), isNull(recruitmentProjects.deletedAt)));
+      await insertAuditEvent(tx, { eventType: "project.deleted", organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, resourceType: "recruitment_project", resourceId: projectId, metadata: { deactivatedApplicationCount: deletedApplications.length } });
+      return { id: projectId, deleted: true, alreadyDeleted: false, deactivatedApplicationCount: deletedApplications.length };
+    });
+  }
+
+  private async assertDeletedProjectManager(session: AuthSession, projectId: string): Promise<void> {
+    const [membership] = await this.database.select({ role: projectMemberships.role }).from(projectMemberships)
+      .innerJoin(organizationMemberships, and(eq(organizationMemberships.organizationId, projectMemberships.organizationId), eq(organizationMemberships.userId, projectMemberships.userId)))
+      .innerJoin(organizations, eq(organizations.id, projectMemberships.organizationId))
+      .innerJoin(users, eq(users.id, projectMemberships.userId))
+      .where(and(eq(projectMemberships.organizationId, session.user.tenantId), eq(projectMemberships.projectId, projectId), eq(projectMemberships.userId, session.user.userId), eq(projectMemberships.status, "active"), eq(organizationMemberships.status, "active"), eq(organizations.status, "active"), eq(users.status, "active"))).limit(1);
+    if (!membership || membership.role !== "project_manager") throw new ApiError(404, "project_not_found", "The recruitment project was not found.");
   }
 
   async getQuestions(session: AuthSession, projectId: string) {
@@ -258,7 +303,7 @@ export class ProjectService {
   }
 
   async publicJob(publicId: string) {
-    const [project] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.publicId, publicId), eq(recruitmentProjects.recruitmentMode, "public"), eq(recruitmentProjects.status, "active"))).limit(1);
+    const [project] = await this.database.select().from(recruitmentProjects).where(and(eq(recruitmentProjects.publicId, publicId), eq(recruitmentProjects.recruitmentMode, "public"), eq(recruitmentProjects.status, "active"), isNull(recruitmentProjects.deletedAt))).limit(1);
     if (!project || !project.publicId) throw new ApiError(404, "job_not_found", "This public job is unavailable.");
     const configuration = projectConfigurationSchema.parse(project.configuration);
     if (configuration.applicationDeadline && new Date(configuration.applicationDeadline) < new Date()) throw new ApiError(410, "application_closed", "Applications are no longer being accepted for this job.");

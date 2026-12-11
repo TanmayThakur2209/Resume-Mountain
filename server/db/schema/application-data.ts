@@ -1,5 +1,5 @@
 import { relations, sql } from "drizzle-orm";
-import { boolean, check, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, unique, uuid, varchar, integer } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, index, jsonb, pgEnum, pgTable, text, timestamp, unique, uniqueIndex, uuid, varchar, integer } from "drizzle-orm/pg-core";
 import { applications } from "./applications.ts";
 import { organizations } from "./organizations.ts";
 import { recruitmentProjects } from "./projects.ts";
@@ -7,6 +7,9 @@ import { organizationMemberships } from "./memberships.ts";
 
 export const applicationDocumentType = pgEnum("application_document_type", ["resume", "cover_letter", "supporting_document"]);
 export const applicationQuestionType = pgEnum("application_question_type", ["short_text", "long_text", "single_choice", "multiple_choice", "boolean"]);
+export const documentProcessingStatus = pgEnum("document_processing_status", ["queued", "processing", "partially_completed", "completed", "retryable_failure", "failed", "cancelled"]);
+export const documentProcessingStage = pgEnum("document_processing_stage", ["queued", "validating", "extracting_text", "detecting_scanned_pages", "performing_ocr", "normalizing", "extracting_profile", "validating_evidence", "completed"]);
+export const documentProcessingPageStatus = pgEnum("document_processing_page_status", ["digital_text", "ocr_text", "no_text", "failed"]);
 
 export const applicationDocuments = pgTable("application_documents", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -75,20 +78,91 @@ export const applicationAnswers = pgTable("application_answers", {
   check("application_answers_question_snapshot_nonempty_ck", sql`length(trim(${table.questionTextSnapshot})) > 0`),
 ]);
 
+export const documentProcessingJobs = pgTable("document_processing_jobs", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  applicationId: uuid("application_id").notNull(),
+  documentId: uuid("document_id").notNull(),
+  requestedByUserId: uuid("requested_by_user_id"),
+  idempotencyKey: varchar("idempotency_key", { length: 200 }).notNull(),
+  pipelineVersion: varchar("pipeline_version", { length: 64 }).notNull(),
+  status: documentProcessingStatus("status").notNull().default("queued"),
+  stage: documentProcessingStage("stage").notNull().default("queued"),
+  attemptCount: integer("attempt_count").notNull().default(0),
+  maxAttempts: integer("max_attempts").notNull().default(3),
+  availableAt: timestamp("available_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  leaseOwner: uuid("lease_owner"),
+  leaseExpiresAt: timestamp("lease_expires_at", { withTimezone: true, mode: "date" }),
+  lastErrorCode: varchar("last_error_code", { length: 64 }),
+  lastErrorMessage: varchar("last_error_message", { length: 500 }),
+  startedAt: timestamp("started_at", { withTimezone: true, mode: "date" }),
+  completedAt: timestamp("completed_at", { withTimezone: true, mode: "date" }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+}, (table) => [
+  foreignKey({ name: "document_processing_jobs_application_fk", columns: [table.organizationId, table.projectId, table.applicationId], foreignColumns: [applications.organizationId, applications.projectId, applications.id] }).onDelete("restrict").onUpdate("restrict"),
+  foreignKey({ name: "document_processing_jobs_document_fk", columns: [table.organizationId, table.applicationId, table.documentId], foreignColumns: [applicationDocuments.organizationId, applicationDocuments.applicationId, applicationDocuments.id] }).onDelete("restrict").onUpdate("restrict"),
+  foreignKey({ name: "document_processing_jobs_requester_fk", columns: [table.organizationId, table.requestedByUserId], foreignColumns: [organizationMemberships.organizationId, organizationMemberships.userId] }).onDelete("restrict").onUpdate("restrict"),
+  unique("document_processing_jobs_org_id_uq").on(table.organizationId, table.id),
+  unique("document_processing_jobs_idempotency_uq").on(table.organizationId, table.idempotencyKey),
+  unique("document_processing_jobs_org_app_id_uq").on(table.organizationId, table.applicationId, table.id),
+  index("document_processing_jobs_queue_idx").on(table.status, table.availableAt, table.createdAt),
+  index("document_processing_jobs_app_idx").on(table.organizationId, table.applicationId, table.createdAt),
+  index("document_processing_jobs_doc_idx").on(table.organizationId, table.applicationId, table.documentId, table.createdAt),
+  check("document_processing_jobs_attempts_ck", sql`${table.attemptCount} >= 0 and ${table.maxAttempts} between 1 and 10`),
+  check("document_processing_jobs_lease_ck", sql`(${table.leaseOwner} is null) = (${table.leaseExpiresAt} is null)`),
+]);
+
+export const documentProcessingPages = pgTable("document_processing_pages", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  organizationId: uuid("organization_id").notNull(),
+  projectId: uuid("project_id").notNull(),
+  applicationId: uuid("application_id").notNull(),
+  documentId: uuid("document_id").notNull(),
+  processingJobId: uuid("processing_job_id").notNull(),
+  attemptNumber: integer("attempt_number").notNull(),
+  pageNumber: integer("page_number").notNull(),
+  status: documentProcessingPageStatus("status").notNull(),
+  extractionMethod: varchar("extraction_method", { length: 16 }),
+  originalText: text("original_text").notNull().default(""),
+  normalizedText: text("normalized_text").notNull().default(""),
+  confidence: integer("confidence"),
+  errorCode: varchar("error_code", { length: 64 }),
+  errorMessage: varchar("error_message", { length: 500 }),
+  createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
+}, (table) => [
+  foreignKey({ name: "document_processing_pages_job_fk", columns: [table.organizationId, table.applicationId, table.processingJobId], foreignColumns: [documentProcessingJobs.organizationId, documentProcessingJobs.applicationId, documentProcessingJobs.id] }).onDelete("restrict").onUpdate("restrict"),
+  foreignKey({ name: "document_processing_pages_application_fk", columns: [table.organizationId, table.projectId, table.applicationId], foreignColumns: [applications.organizationId, applications.projectId, applications.id] }).onDelete("restrict").onUpdate("restrict"),
+  foreignKey({ name: "document_processing_pages_document_fk", columns: [table.organizationId, table.applicationId, table.documentId], foreignColumns: [applicationDocuments.organizationId, applicationDocuments.applicationId, applicationDocuments.id] }).onDelete("restrict").onUpdate("restrict"),
+  unique("document_processing_pages_id_uq").on(table.organizationId, table.id),
+  unique("document_processing_pages_attempt_page_uq").on(table.organizationId, table.processingJobId, table.attemptNumber, table.pageNumber),
+  index("document_processing_pages_job_idx").on(table.organizationId, table.processingJobId, table.attemptNumber, table.pageNumber),
+  check("document_processing_pages_numbers_ck", sql`${table.attemptNumber} > 0 and ${table.pageNumber} > 0`),
+  check("document_processing_pages_method_ck", sql`(${table.status} = 'digital_text' and ${table.extractionMethod} = 'pdf_text') or (${table.status} = 'ocr_text' and ${table.extractionMethod} = 'ocr') or (${table.status} in ('no_text', 'failed') and (${table.extractionMethod} is null or ${table.extractionMethod} in ('pdf_text', 'ocr')))`),
+  check("document_processing_pages_confidence_ck", sql`${table.confidence} is null or ${table.confidence} between 0 and 100`),
+]);
+
 export const applicationProfileSnapshots = pgTable("application_profile_snapshots", {
   id: uuid("id").defaultRandom().primaryKey(),
   organizationId: uuid("organization_id").notNull(),
   applicationId: uuid("application_id").notNull(),
   version: integer("version").notNull(),
   profileData: jsonb("profile_data").$type<Record<string, unknown>>().notNull(),
+  processingJobId: uuid("processing_job_id"),
+  pipelineVersion: varchar("pipeline_version", { length: 64 }),
+  modelId: varchar("model_id", { length: 200 }),
+  promptVersion: varchar("prompt_version", { length: 64 }),
   createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull().defaultNow(),
   createdByUserId: uuid("created_by_user_id"),
 }, (table) => [
   foreignKey({ name: "application_profile_snapshots_application_fk", columns: [table.organizationId, table.applicationId], foreignColumns: [applications.organizationId, applications.id] }).onDelete("restrict").onUpdate("restrict"),
+  foreignKey({ name: "application_profile_snapshots_processing_job_fk", columns: [table.organizationId, table.applicationId, table.processingJobId], foreignColumns: [documentProcessingJobs.organizationId, documentProcessingJobs.applicationId, documentProcessingJobs.id] }).onDelete("restrict").onUpdate("restrict"),
   foreignKey({ name: "application_profile_snapshots_creator_fk", columns: [table.organizationId, table.createdByUserId], foreignColumns: [organizationMemberships.organizationId, organizationMemberships.userId] }).onDelete("restrict").onUpdate("restrict"),
   unique("application_profile_snapshots_org_app_id_uq").on(table.organizationId, table.applicationId, table.id),
   unique("application_profile_snapshots_version_uq").on(table.organizationId, table.applicationId, table.version),
   index("application_profile_snapshots_app_idx").on(table.organizationId, table.applicationId, table.version),
+  uniqueIndex("application_profile_snapshots_job_uq").on(table.organizationId, table.applicationId, table.processingJobId).where(sql`${table.processingJobId} is not null`),
   check("application_profile_snapshots_version_positive_ck", sql`${table.version} > 0`),
 ]);
 
