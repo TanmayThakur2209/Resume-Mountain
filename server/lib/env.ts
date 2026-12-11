@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { resolveAIModelConfig } from "../../agent/lib/ai-config.ts";
 import { roleSchema } from "../../shared/schemas/auth.ts";
 
 const baseEnvironmentSchema = z.object({
@@ -13,6 +14,9 @@ const baseEnvironmentSchema = z.object({
   LOCAL_AUTH_DISPLAY_NAME: z.string().optional(),
   LOCAL_AUTH_ROLE: z.string().optional(),
   SESSION_TTL_SECONDS: z.coerce.number().int().min(300).max(604_800).default(28_800),
+  AI_PROVIDER: z.string().optional(),
+  AI_MODEL: z.string().optional(),
+  GROQ_API_KEY: z.string().optional(),
 });
 
 export interface ServerEnvironment {
@@ -27,6 +31,8 @@ export interface ServerEnvironment {
   LOCAL_AUTH_DISPLAY_NAME: string;
   LOCAL_AUTH_ROLE: z.infer<typeof roleSchema>;
   SESSION_TTL_SECONDS: number;
+  AI_PROVIDER: "gateway" | "groq";
+  AI_MODEL: string;
 }
 
 function parseEnvironment<TSchema extends z.ZodType>(schema: TSchema, input: unknown): z.infer<TSchema> {
@@ -59,6 +65,15 @@ export function parseServerEnvironment(input: NodeJS.ProcessEnv = process.env): 
     LOCAL_AUTH_ROLE: roleSchema,
   });
   const local = parseEnvironment(localEnvironmentSchema, base);
+  let aiConfig: ReturnType<typeof resolveAIModelConfig>;
+  try {
+    aiConfig = resolveAIModelConfig(base);
+  } catch {
+    throw new Error("Invalid server environment variables: AI_PROVIDER, AI_MODEL. Values are omitted.");
+  }
+  if (aiConfig.provider === "groq" && !base.GROQ_API_KEY?.trim()) {
+    throw new Error("Invalid server environment variables: GROQ_API_KEY. Values are omitted.");
+  }
 
   return {
     NODE_ENV: base.NODE_ENV,
@@ -67,5 +82,7 @@ export function parseServerEnvironment(input: NodeJS.ProcessEnv = process.env): 
     ...local,
     APP_BASE_URL: new URL(local.APP_BASE_URL).origin,
     SESSION_TTL_SECONDS: base.SESSION_TTL_SECONDS,
+    AI_PROVIDER: aiConfig.provider,
+    AI_MODEL: aiConfig.model,
   };
 }

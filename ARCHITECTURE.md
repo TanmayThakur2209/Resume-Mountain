@@ -1,4 +1,4 @@
-ï»¿# Resume Mountain Architecture
+# Resume Mountain Architecture
 
 **Status:** Phases 1A-1D, 2A-2D, and Phases 3-11 are implemented and verified locally. Development and verification use Windows, Node.js 26, npm, local PostgreSQL, and filesystem storage. Production deployment, infrastructure, hosting, and production provider ownership remain deferred until final release.
 
@@ -64,7 +64,7 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `DATABASE_URL` | Local PostgreSQL connection used by the application/Drizzle. |
 | `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD` | Local Compose database initialization; password is required and must be set only in ignored `.env.local` or the PowerShell process environment. |
 | `POSTGRES_PORT` | Optional loopback-published PostgreSQL port; defaults to `5432`. |
-| `DATABASE_POOL_MAX` | Optional runtime pool size; defaults to `5`, valid range `1â€“20`. |
+| `DATABASE_POOL_MAX` | Optional runtime pool size; defaults to `5`, valid range `1–20`. |
 | `DATABASE_IDLE_TIMEOUT_MS` | Optional idle pool connection timeout; defaults to `30000`. |
 | `DATABASE_CONNECTION_TIMEOUT_MS` | Optional pool connection timeout; defaults to `5000`. |
 | `DATABASE_QUERY_TIMEOUT_MS` | Optional query timeout; defaults to `10000`. |
@@ -73,7 +73,7 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `STORAGE_PROVIDER` | `local` for Windows development; future adapter selection is configuration-driven. |
 | `LOCAL_STORAGE_ROOT` | Optional absolute local resume/object directory, outside the repository. Defaults to `%LOCALAPPDATA%\ResumeMountain\files`. |
 | `MAX_DOCUMENT_SIZE_BYTES` | Optional maximum document size; defaults to 20 MiB and is bounded to 100 MiB. |
-| `EVE_BASE_URL` | Server-only Eve HTTP route; defaults to `http://127.0.0.1:5173` locally. |
+| `EVE_CLIENT_BASE_URL` | Server-only Eve client URL; defaults to the local Vite proxy at `http://127.0.0.1:5173`. Do not reuse Eve Vite's reserved `EVE_BASE_URL` variable. |
 | `TESSERACT_PATH` | Optional absolute path to `tesseract.exe`; otherwise resolved from `PATH`. |
 | `TESSERACT_LANGUAGES` | OCR language codes; defaults to `eng`. Install matching traineddata. |
 | `TESSDATA_PREFIX` | Optional Tesseract traineddata directory. |
@@ -83,7 +83,10 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `LOCAL_AUTH_ORGANIZATION_NAME`, `LOCAL_AUTH_ORGANIZATION_SLUG` | Required only for `npm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
 pm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
 | `SESSION_TTL_SECONDS` | Optional session lifetime from 300 to 604800 seconds; defaults to 28800 seconds. |
-| `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY` | Optional local model credentials, depending on the selected Eve model route. |
+| `AI_PROVIDER` | `groq` for direct Groq in local development or `gateway` to retain the Vercel AI Gateway model route. |
+| `AI_MODEL` | Provider model ID; Groq defaults to `openai/gpt-oss-120b`, Gateway to `openai/gpt-6-luna-fast`. |
+| `GROQ_API_KEY` | Required server-side only when `AI_PROVIDER=groq`; never expose through `VITE_*`. |
+| `AI_GATEWAY_API_KEY` / `OPENAI_API_KEY` | Optional local credentials for the preserved Gateway route, depending on the configured Eve model. |
 | `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | Optional Gmail OAuth configuration; omit when using a fixture adapter. |
 
 | `S3_ENDPOINT`, `S3_BUCKET`, `S3_REGION`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | Future S3-compatible provider settings; not required for local filesystem storage. |
@@ -434,13 +437,13 @@ The Communications page filters by project/status and provides draft editing, ex
 
 `FairnessAuditService` reads project-scoped evaluation batches/runs and returns evaluation activity, evidence-reference coverage, missing findings, profile/resume presence, rubric criteria, advisory review flags, and consistency comparisons by rubric version. Comparisons use the newest immutable run per application/rubric, include application/run/evidence references, and describe score/status variation without treating it as evidence of discrimination. Missing findings remain unscored. Criteria flags are advisory; criteria are never rewritten and no evaluation state changes.
 
-`GET /api/projects/:projectId/fairness`, `GET /api/projects/:projectId/audit`, and `GET /api/projects/:projectId/audit/export` all require project `view` access and derive tenant scope from the verified session. Audit scoping is performed in PostgreSQL by matching the resource type and ID against the projectâ€™s persisted resource tables or validated project/application metadata. Event type, actor, dates, free-text, count and pagination filters are applied in the database; only the requested page is returned. CSV export pages through all matching events and neutralizes spreadsheet formula-leading cells. Project records in other tenants or projects are not included.
+`GET /api/projects/:projectId/fairness`, `GET /api/projects/:projectId/audit`, and `GET /api/projects/:projectId/audit/export` all require project `view` access and derive tenant scope from the verified session. Audit scoping is performed in PostgreSQL by matching the resource type and ID against the project’s persisted resource tables or validated project/application metadata. Event type, actor, dates, free-text, count and pagination filters are applied in the database; only the requested page is returned. CSV export pages through all matching events and neutralizes spreadsheet formula-leading cells. Project records in other tenants or projects are not included.
 
 ## Phase 10 final hardening (implemented locally)
 
 Public submission repeats its idempotency check inside the locked transaction after serializing by project/email, so a retry that races past the initial check returns the original confirmation. If the race required pre-storing a second PDF, the unused object is deleted. Private import upload retries require the same filename and SHA-256 bytes for a reused upload key; changed bytes return a conflict. Regression tests cover both paths. The Fairness audit endpoint applies scoped filters, count, order, limit and offset in PostgreSQL rather than loading the full audit trail into memory before slicing. The database integration test creates multiple pages of audit events and checks accurate counts, export completeness, project authorization and unchanged immutable evaluation output.
 
-Authentication remains local-development-only; no production identity provider is implemented. The installed local email provider only simulates delivery; Gmail OAuth/sending is not verified. OCR requires an optional local Tesseract installation, and the current Eve model route previously returned `customer_verification_required`; AI processing should be considered unavailable until a real model request is verified. No browser automation package or connected browser-control tool is installed, so this phase verified HTTP/API contracts and production builds rather than claiming a full browser-driven end-to-end run. The production release gate remains separate and requires provider setup, security review, backup/restore, retention, and operational recovery decisions.
+Authentication remains local-development-only; no production identity provider is implemented. The installed local email provider only simulates delivery; Gmail OAuth/sending is not verified. OCR requires optional local Tesseract installation. Groq extraction and evaluation were smoke-tested live through Eve 1.10 using a synthetic prompt-injection resume; this does not verify Gateway credentials or production throughput. The production release gate remains separate and requires provider setup, security review, backup/restore, retention, and operational recovery decisions.
 ## Logical data model
 
 ```mermaid
@@ -521,7 +524,7 @@ All foreign keys use `ON DELETE RESTRICT` and `ON UPDATE RESTRICT`; physical del
 
 The local adapter is a single-machine development store, not backup or durable production object storage. Restrict filesystem access to the application account, back up separately, and establish malware scanning, retention/deletion, legal hold, encryption-at-rest and operational recovery before production. Uploaded bytes remain untrusted and are never executed, parsed, OCRed, or passed to Eve in Phase 2C. `delete` is an infrastructure primitive for controlled retention/orphan cleanup; it is not exposed as a manager or browser operation.
 
-Eveâ€™s workflow world stores execution state separately from product data. Locally, use Eveâ€™s documented local world for durable `eve start` verification, or the Postgres world against local PostgreSQL when configured. Keep workflow tables, credentials, pool sizing, backups and retention separate from product tables even if they share one local server. Production workflow world and hosting are deferred to final release.
+Eve’s workflow world stores execution state separately from product data. Locally, use Eve’s documented local world for durable `eve start` verification, or the Postgres world against local PostgreSQL when configured. Keep workflow tables, credentials, pool sizing, backups and retention separate from product tables even if they share one local server. Production workflow world and hosting are deferred to final release.
 
 ## Database and background processing
 
@@ -599,7 +602,7 @@ stateDiagram-v2
 
 The local `TesseractOcrProvider` invokes `tesseract.exe` using `spawn` with `shell: false`, isolated temporary PNGs, bounded output, a timeout, and cleanup in `finally`. Missing Tesseract does not stop API startup or fail digital-only PDFs: affected scanned pages become failed and the job/profile is explicitly marked partial. No OCR success is claimed without returned text. See [local Windows OCR setup](docs/LOCAL_RESUME_PROCESSING.md). OCR confidence is retained when Tesseract returns word confidence.
 
-The backend imports Eve 1.10's documented `Client` from `eve/client`, creates a session with the shared Zod 4 `resumeProfileExtractionSchema` as `outputSchema`, and reads `delivery.result().data`. `EVE_BASE_URL` is server-side and defaults to the local Vite/Eve route. Eve local development auth admits this backend call in local development; production Eve service authentication remains unconfigured and is a release prerequisite. No credentials are exposed to React. A live local smoke call reached AI Gateway but the account currently returns customer_verification_required pending billing verification; model-produced extraction is therefore unverified and the worker uses its real partial-failure path. The root model ID in `agent/agent.ts` is unchanged. Eves built-in self-delegation tool is disabled (`tool: false`) for this extraction-only phase; there are no authored candidate-data tools. The server passes only normalized page text, never storage paths or database access, and refuses to invent model output when Eve is unavailable.
+The backend imports Eve 1.10's documented `Client` from `eve/client`, creates sessions with shared Zod 4 output schemas, and reads `delivery.result().data`. Resume extraction and evaluation both run through the Eve root agent; the application does not make standalone model-provider calls. The root agent uses Eve's documented dynamic model selection. `AI_PROVIDER=groq`, `AI_MODEL=openai/gpt-oss-120b`, and server-only `GROQ_API_KEY` select direct Groq for local development. `AI_PROVIDER=gateway` with `AI_MODEL=openai/gpt-6-luna-fast` retains the previous Gateway route. The `@ai-sdk/groq` model is compatible with the installed AI SDK; the direct model's 131,072-token context window is declared in the dynamic selection. The API requires the key in Groq mode but does not return it from environment parsing or send it to React. Eve's local development auth permits the server-to-server client call; production Eve service authentication remains a release prerequisite. The Groq transport serializes requests and spaces starts by 2.5 seconds. The installed AI SDK's bounded default retry policy handles retryable 429 errors; resume processing has bounded exponential worker retry, while evaluation retries require a manager action. Provider/model identifiers are recorded in each evaluation batch/run and profile snapshot. The built-in self-delegation tool remains disabled (`tool: false`); no candidate-data tools are authored. The server passes only normalized page text/evidence, never storage paths or database access, and refuses to invent output when Eve fails.
 
 The extraction schema asks for exact source quotes and page numbers for each field/item. The backend accepts only quotes found verbatim in normalized page text and calculates page-local character offsets. Unmatched claims are omitted and recorded as missing information. Every accepted document reference includes the immutable document row ID/version, page, extraction method, exact quote and span, plus OCR confidence when available. Explicit application answer provenance is supported by the shared evidence schema, but Phase 4 does not feed questionnaire answers into resume extraction. Deterministic email/phone recognition is kept minimal, requires a matching source substring, and is labeled `deterministic_fact`; the AI profile itself is informational and never a suitability decision. No protected-trait, personality, intelligence, proficiency, career-gap, scoring, ranking, shortlist, contact, or hiring inference is produced.
 
@@ -607,7 +610,7 @@ New local APIs (all require the existing manager session, tenant context, and pr
 
 | Route | Behavior |
 |---|---|
-| `GET /api/applications/:applicationId/processing` | Returns that applicationï¿½s processing jobs, per-page status/confidence, and linked historical profile snapshots. |
+| `GET /api/applications/:applicationId/processing` | Returns that application?s processing jobs, per-page status/confidence, and linked historical profile snapshots. |
 | `POST /api/applications/:applicationId/documents/:documentId/process` | Explicitly starts a new profile-processing run for an application document. |
 | `POST /api/applications/:applicationId/processing/:jobId` | Manager retry for a retryable failed job; creates a new job and preserves the failed one. |
 

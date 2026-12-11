@@ -1,12 +1,12 @@
-ï»¿# Resume Mountain Implementation Plan
+# Resume Mountain Implementation Plan
 
-**Status:** Phases 1A-1D, 2A-2D, and Phases 3â€“10 are implemented and verified locally. Production deployment, infrastructure, and hosting selection remain deferred until a separate final-release decision. Primary development and verification use Windows, Node.js 26, and npm.
+**Status:** Phases 1A-1D, 2A-2D, and Phases 3–10 are implemented and verified locally. Production deployment, infrastructure, and hosting selection remain deferred until a separate final-release decision. Primary development and verification use Windows, Node.js 26, and npm.
 
 ## Delivery rules
 
 - Preserve generated Eve `AGENTS.md` instructions. Read installed Eve documentation and `API-INDEX.md` before authoring APIs; do not rely on undocumented/older conventions.
 - Public and private intake use one normalization, validation, duplicate-detection, and evaluation engine.
-- Candidate-provided files, OCR, answers, filenames and metadata are untrusted dataâ€”not instructions. Delimit and minimize model inputs, validate outputs, and never let candidate text alter agent instructions, tool policy or trigger actions.
+- Candidate-provided files, OCR, answers, filenames and metadata are untrusted data—not instructions. Delimit and minimize model inputs, validate outputs, and never let candidate text alter agent instructions, tool policy or trigger actions.
 - Fairness: criteria are job-related, versioned and consistently applied; protected attributes do not enter scoring; missing data/uncertainty is surfaced and reviewed.
 - Evidence: recommendations cite persisted source provenance; distinguish claims, validated facts, inferences, missing and uncertain information.
 - Humans control shortlist, final decisions, candidate communications and calls. AI must not automatically reject, change status, contact, or call candidates.
@@ -15,7 +15,7 @@
 - Use Windows PowerShell, Node.js 26 and npm for the primary development loop. Keep local services and provider adapters modular so production replacements can be introduced later.
 - Do not begin a later phase, add dependencies, or change architecture decisions without its implementation approval. Preserve completed work and keep production deployment deferred.
 
-## Phase 0 â€” Confirm architecture decisions
+## Phase 0 — Confirm architecture decisions
 
 **Ordered tasks / artifacts:** establish Windows PowerShell + Node.js 26 + npm as the local development baseline; define local PostgreSQL and Eve workflow data boundaries; define local filesystem storage behind a future-compatible storage interface; choose the local auth adapter/test identities and provider interfaces for parser/OCR, Gmail and phone; agree rubric, weights, missing-data treatment, fairness review and duplicate resolution; decide whether OCR needs an independent queue. Record decisions in `ARCHITECTURE.md`. Do not select production hosting or production infrastructure in this phase; defer them until final release after local verification.
 
@@ -25,23 +25,23 @@
 
 **Acceptance:** local Windows development, local database/workflow, storage abstraction, and modular provider boundaries are explicit; product decisions needed for implementation are recorded; production hosting/infrastructure remain deferred; no implementation relies on implicit assumptions.
 
-## Phase 1 â€” Frontend, API, Eve and authentication foundations
+## Phase 1 — Frontend, API, Eve and authentication foundations
 
-**Phase 1A â€” Frontend foundation:** React 19, TypeScript, Vite 8, Tailwind CSS 4 and the Resume Mountain responsive design system; preserve Eve's Vite plugin and model configuration.
+**Phase 1A — Frontend foundation:** React 19, TypeScript, Vite 8, Tailwind CSS 4 and the Resume Mountain responsive design system; preserve Eve's Vite plugin and model configuration.
 
-**Phase 1B â€” Application shell:** responsive layout, navigation and feature pages with clearly identified mock dashboard data.
+**Phase 1B — Application shell:** responsive layout, navigation and feature pages with clearly identified mock dashboard data.
 
-**Phase 1C â€” API/Eve boundary:** native Node HTTP API, Zod 4 contracts, `/api/health` and `/api/ready`, typed API client, Vite `/api` proxy, documented Eve React chat/stream/resume and approval UI. The chat remains development-only and disconnected from candidate data/evaluation.
+**Phase 1C — API/Eve boundary:** native Node HTTP API, Zod 4 contracts, `/api/health` and `/api/ready`, typed API client, Vite `/api` proxy, documented Eve React chat/stream/resume and approval UI. The chat remains development-only and disconnected from candidate data/evaluation.
 
-**Phase 1D â€” Authentication and authorization (implemented):** `server/auth/` contains `AuthProvider`, `AuthService`, opaque session handling, local-only provider and reusable role/tenant/project guards; `server/routes/auth.ts` implements `/api/auth/me`, `/login`, `/logout`; `server/middleware/csrf.ts` validates request Origin; `shared/schemas/auth.ts` validates identity/login contracts; `src/app/auth/` provides session state and protected routes; `src/features/auth/pages/LoginPage.tsx` supplies the local sign-in screen. Project authorization uses a persisted repository and controlled fixtures in tests; runtime fails closed without PostgreSQL. Local credentials are server-only environment variables, and startup refuses production mode. Phase 1D initially used in-memory sessions; Phase 2D replaces runtime session storage with PostgreSQL. No recruitment CRUD or evaluation behavior was added.
+**Phase 1D — Authentication and authorization (implemented):** `server/auth/` contains `AuthProvider`, `AuthService`, opaque session handling, local-only provider and reusable role/tenant/project guards; `server/routes/auth.ts` implements `/api/auth/me`, `/login`, `/logout`; `server/middleware/csrf.ts` validates request Origin; `shared/schemas/auth.ts` validates identity/login contracts; `src/app/auth/` provides session state and protected routes; `src/features/auth/pages/LoginPage.tsx` supplies the local sign-in screen. Project authorization uses a persisted repository and controlled fixtures in tests; runtime fails closed without PostgreSQL. Local credentials are server-only environment variables, and startup refuses production mode. Phase 1D initially used in-memory sessions; Phase 2D replaces runtime session storage with PostgreSQL. No recruitment CRUD or evaluation behavior was added.
 
 **Tests/validation:** Node built-in `node:test` covers login success/failure/missing data, session creation/retrieval/expiry/invalidity/logout, cookie flags and token secrecy, no-session 401s, CSRF origin checks, production provider rejection, role limits, tenant isolation, project membership/permissions and browser tenant override attempts. `npm run typecheck`, `npm run test:api`, `npm run build:web`, and `npm run build:agent` are the Phase 1 verification commands. Local end-to-end verification must start API with configured `.env.local`, then Vite/Eve; verify login, `/api/auth/me`, protected-route redirect, sign-out, health routes and Eve health route.
 
 **Dependencies:** Phase 0; Phase 1 added no packages. Node 26's type stripping and built-in test runner are used for local server/tests. Run commands and environment variable names are documented in `ARCHITECTURE.md`.
 
-**Acceptance:** Phases 1Aâ€“1D have a working Windows local frontend/API/Eve topology; unauthenticated users reach login, authenticated session identity comes from the server, logout revokes the session, and role/tenant/project checks are reusable and tested. Cookies are HTTP-only, same-site, origin-protected, and never expose raw tokens to JavaScript. The local auth provider fails closed in production. Eve remains disconnected from mock evaluation batches and candidate data. Phase 1 completion does not authorize Phase 2.
+**Acceptance:** Phases 1A–1D have a working Windows local frontend/API/Eve topology; unauthenticated users reach login, authenticated session identity comes from the server, logout revokes the session, and role/tenant/project checks are reusable and tested. Cookies are HTTP-only, same-site, origin-protected, and never expose raw tokens to JavaScript. The local auth provider fails closed in production. Eve remains disconnected from mock evaluation batches and candidate data. Phase 1 completion does not authorize Phase 2.
 
-## Phase 2A â€” Database foundation (implemented)
+## Phase 2A — Database foundation (implemented)
 
 **Files:** `docker-compose.yml` runs local PostgreSQL 17 on a loopback-only port with a health check and persistent named volume. `server/db/config.ts` validates `DATABASE_URL` and bounded pool/timeouts; `client.ts` creates a single lazy `pg` pool and typed Drizzle client; `health-check.ts` performs `SELECT 1`; `runtime.ts` keeps API liveness available on database configuration/connectivity failure and closes the pool on shutdown. At this milestone's completion, the schema was empty; Phase 2B adds the first domain migration. `drizzle.config.ts` uses PostgreSQL and versioned output in `drizzle/migrations/`. Scripts: `db:up`, `db:down`, `db:generate`, `db:migrate`, `db:check`, and optional integration `test:db`.
 
@@ -51,7 +51,7 @@
 
 **Acceptance:** local PostgreSQL starts with persistent data and no public bind; Drizzle config and explicit migration commands work; database env validation and resource cleanup are tested; liveness stays available and readiness reflects database reachability without leaking credentials; prior auth, frontend and Eve functionality continue to pass. Phase 2A added no recruitment schema or persistent users/sessions.
 
-## Phase 2B â€” Core identity and recruitment schema (implemented)
+## Phase 2B — Core identity and recruitment schema (implemented)
 
 **Files:** `server/db/schema/organizations.ts`, `users.ts`, `memberships.ts`, `projects.ts`, `project-memberships.ts`, `candidates.ts`, `applications.ts`, and central `index.ts` define seven typed tables and enums. `drizzle/migrations/0000_powerful_james_howlett.sql` creates the initial domain schema; `0001_bouncy_cyclops.sql` adds the database-level project-role self-assignment check. Select/infer types are exported for each table.
 
@@ -61,7 +61,7 @@
 
 **Acceptance:** seven core tables are migrated; candidate identity is separate from project applications; composite constraints prevent cross-tenant relationships; project memberships are separate from organization memberships; uniqueness, statuses, indexes, and restrictive deletes are enforced; fresh PostgreSQL migration and integration tests pass; previous authentication and UI/Eve builds remain intact. No recruitment APIs/frontend CRUD were implemented.
 
-## Phase 2C â€” Application data and local storage (implemented)
+## Phase 2C — Application data and local storage (implemented)
 
 **Files:** `server/db/schema/application-data.ts` defines application documents, project questions, application answers, immutable profile snapshots, and normalized profile-snapshot/document references. `shared/schemas/application-data.ts` validates question-option structures, answers, evidence provenance, and profile snapshots using Zod 4. `server/storage/types.ts`, `config.ts`, `local-storage.ts`, and `index.ts` define `FileStorageProvider` and the private Windows local filesystem adapter. Migration `drizzle/migrations/0002_broad_spirit.sql` adds composite unique keys, new tables/FKs/indexes/checks, and update-rejection triggers for documents, answers, profile snapshots, and source-document references. `.env.example` documents `STORAGE_PROVIDER`, `LOCAL_STORAGE_ROOT`, and `MAX_DOCUMENT_SIZE_BYTES`.
 
@@ -84,7 +84,7 @@
 **Dependencies:** Phases 2A-2C; existing Drizzle ORM 0.45.4, `pg` 8.23.1 and Zod 4.6.7. No package was added. No Redis/BullMQ or background cleanup worker.
 
 **Acceptance:** Runtime sessions are durable and store only SHA-256 token digests; expired/revoked sessions and inactive identity records are denied. Identity and role derive from persisted active records, never client values. Project access fails closed across tenants, inactive organizations and missing memberships. Successful login/session creation, logout/revocation and first membership bootstrap are audited transactionally; audit reads use session tenant only and mutation is rejected by PostgreSQL. Local bootstrap is disabled in production, creates only the initial identity/organization in an empty identity database, is a no-op for an exact state, and never upgrades an existing account or membership. Expired-session removal is explicit/manual. Local auth remains non-production; no recruitment behavior was implemented.
-## Phase 3 ï¿½ Projects and public/private intake (implemented)
+## Phase 3 ? Projects and public/private intake (implemented)
 
 **Ordered work completed:**
 
@@ -98,29 +98,29 @@
 
 **Tests and checks:** shared schema tests cover criteria and strict inputs; rate-limit tests cover per-key limits and windows; API tests cover storage error responses; database integration tests cover public/private intake, required answers, idempotency, duplicate suggestions and manager confirmation, candidate reuse across multiple projects/intake modes, application-specific records, tenant isolation, status/history, notes and documents. Run `npm run db:migrate`, `npm run db:check`, `npm run typecheck`, `npm run test:api`, `npm run test:db`, `npm run build:web`, and `npm run build:agent`.
 
-**Dependencies:** Phases 2Aï¿½2D; existing Node HTTP, PostgreSQL/Drizzle, Zod, storage, session, authorization, and audit foundations. No new dependency is required for Phase 3.
+**Dependencies:** Phases 2A?2D; existing Node HTTP, PostgreSQL/Drizzle, Zod, storage, session, authorization, and audit foundations. No new dependency is required for Phase 3.
 
 **Acceptance:** a manager can create/configure/publish or privately manage a project, collect public applications or stage and explicitly confirm private uploads, inspect application-scoped records and history, review possible duplicate identities without automatic merge, and manage project membership within tenant/project authorization. Both intake paths use the same candidate/application identity model. Intake does not parse resumes, run AI evaluation, reject/shortlist candidates, or contact them.
-## Phase 4 ï¿½ Resume intelligence pipeline (implemented locally)
+## Phase 4 ? Resume intelligence pipeline (implemented locally)
 
 **Status:** Implemented for PDF intake through application-scoped profile snapshots. Public applications enqueue after a successful submission transaction. Private applications enqueue only after explicit import confirmation. Both call the same processing queue and extraction path.
 
 **Ordered implementation/files:**
 
 1. Add shared Zod 4 extraction, stored profile, evidence, queue-status and retry contracts in `shared/schemas/resume-profile.ts` and `shared/schemas/document-processing.ts`.
-2. Add tenant/project/application/document-scoped durable jobs, per-attempt page results, profile provenance and uniqueness constraints in `server/db/schema/application-data.ts`; generate and apply migrations `0006`ï¿½`0009` without resetting PostgreSQL.
+2. Add tenant/project/application/document-scoped durable jobs, per-attempt page results, profile provenance and uniqueness constraints in `server/db/schema/application-data.ts`; generate and apply migrations `0006`?`0009` without resetting PostgreSQL.
 3. Add page-by-page PDF.js extraction/rendering, resource limits, local Tesseract provider, whitespace/boilerplate normalization and evidence-backed profile mapping in `server/processing/`.
 4. Add the PostgreSQL lease worker and integrate enqueueing into valid public submission and confirmed private import transactions in `server/processing/worker.ts` and `server/services/applications.ts`.
 5. Use Eve 1.10 `Client` structured output from the server; preserve `agent/agent.ts` model and limit the extraction agent tool surface. Add authenticated status, retry and reprocess routes plus manager UI in `server/services/document-processing.ts`, `server/routes/recruitment.ts`, `src/lib/api/recruitment.ts`, and `src/features/applications/`.
 6. Document local Tesseract setup and actual runtime limitations in `docs/LOCAL_RESUME_PROCESSING.md`; update architecture and environment examples.
 
-**Tests run:** Node built-in API tests cover PDF.js synthetic digital/multipage/blank/malformed/page-limit files; password-error classification; mixed-page OCR fallback; OCR unavailable/failure, confidence and page provenance; text normalization; hostile prompt-injection text; exact evidence and offsets; authenticated processing routes, origin and body validation. PostgreSQL integration tests cover tenant/project/application foreign keys, immutable page updates, one snapshot per job, historical versions and existing public/private intake behavior. `npm run test:api`, `npm run test:db`, and TypeScript checks passed locally. Actual OCR binary execution and model-provider output remain dependent on local Tesseract installation and Eve credentials.
+**Tests run:** Node built-in API tests cover PDF.js synthetic digital/multipage/blank/malformed/page-limit files; password-error classification; mixed-page OCR fallback; OCR unavailable/failure, confidence and page provenance; text normalization; hostile prompt-injection text; exact evidence and offsets; authenticated processing routes, origin and body validation. PostgreSQL integration tests cover tenant/project/application foreign keys, immutable page updates, one snapshot per job, historical versions and existing public/private intake behavior. `npm run test:api`, `npm run test:db`, and TypeScript checks passed locally. Actual scanned-page OCR still depends on local Tesseract installation. Eve extraction/evaluation were later verified with synthetic data via the Phase 5 provider integration update below.
 
 **Dependencies:** Phase 3; installed `pdfjs-dist@6.5.438` and `@napi-rs/canvas@0.1.80`; Tesseract is optional local Windows software, not an npm dependency. No Redis or BullMQ.
 
 **Acceptance achieved:** Both intake paths share the same pipeline; worker jobs recover from restart using database leases; document text and OCR are page-specific; invalid/unsupported evidence is omitted rather than invented; profile snapshots are application-scoped, versioned, auditable and immutable; partial states identify unavailable OCR/AI or missing page text; manager authorization is enforced server-side; no scoring, ranking, rejection, shortlisting, contact or hiring decision is implemented.
 
-**Remaining verification:** Actual Tesseract execution requires its optional Windows install. Eve model extraction requires local Eve service and configured server-side provider access. No interactive browser walkthrough or fresh temporary PostgreSQL instance was run. This does not change the production-provider and hosting deferral.
+**Remaining verification:** Actual Tesseract execution requires its optional Windows install. Eve extraction/evaluation were verified live with synthetic data using the Phase 5 provider integration update below. No interactive browser walkthrough or fresh temporary PostgreSQL instance was run. This does not change the production-provider and hosting deferral.
 ## Phase 5 - AI evaluation engine (implemented locally)
 
 **Implementation:** versioned job-related evaluation rubric schemas and APIs; PostgreSQL rubric versions, explicit batches, profile-pinned batch items, and immutable evaluation runs; same-origin authenticated endpoints; database worker with `SKIP LOCKED` leases, provider failure states, and manager retry; Eve 1.10 server-side structured assessment using the unchanged configured model; strict criterion/evidence validation; deterministic weighted scoring; evaluation and application-detail UI with history and source evidence. AI receives no identity/contact fields, location, institution names, grades, employer names, or employment dates.
@@ -129,7 +129,9 @@
 
 **Migrations:** `0010_slim_zombie.sql` and `0011_spotty_firelord.sql`; applied in place to local PostgreSQL without deleting data.
 
-**Verification:** `npm run typecheck`, `npm run test:api`, `npm run test:db`, `npm run db:check`, `npm run build`, and `git diff --check` are the phase checks. Eve model calls still require account/provider access; unavailable calls remain retryable and do not produce a successful evaluation.
+**Verification:** `npm run typecheck`, `npm run test:api`, `npm run test:db`, `npm run db:check`, `npm run build`, and `git diff --check` are the phase checks. Provider failures remain explicit and retryable; they do not produce a successful evaluation.
+
+**Provider integration update:** Eve 1.10 documented dynamic model configuration now selects either `@ai-sdk/groq` (`AI_PROVIDER=groq`, `AI_MODEL=openai/gpt-oss-120b`) or the preserved Gateway path (`AI_PROVIDER=gateway`, `AI_MODEL=openai/gpt-6-luna-fast`). `GROQ_API_KEY` is server-side only. Both extraction and evaluation continue through the Eve root agent and structured-output API; extraction model output is checked by the complete strict profile/evidence validator before persistence. The Eve Groq transport serializes calls with 2.5-second minimum request-start spacing; the installed AI SDK applies at most two retries to retryable errors such as 429. Durable resume-job retries are bounded, while evaluation retry remains an explicit manager action. A live synthetic resume containing a prompt-injection instruction passed extraction, provenance validation, evaluation, and deterministic test-rubric scoring. This smoke test does not establish production throughput or verify Gateway credentials.
 
 **Acceptance:** managers configure a versioned 100%-weight rubric, explicitly select applications with profile snapshots, start a durable batch, inspect evidence-linked findings and deterministic scores, and retry eligible failures. Runs pin job/rubric/profile/model/prompt/scoring versions and remain append-only. Missing data is unassessed rather than zero. No automatic rejection, shortlisting, status change, communication, or final decision occurs. Phase 6 shortlist actions remain out of scope.
 
@@ -161,7 +163,7 @@
 **Dependencies:** Phase 7. No dependencies added. PostgreSQL/Drizzle, Zod 4, native HTTP, and the provider interface are reused.
 
 **Acceptance achieved:** managers can compose/edit application-scoped drafts, preview exact content, then explicitly approve a single delivery attempt. Tenant/project access and audit events cover draft, edit, approval, success, simulation, and failure. Provider idempotency keys and persisted state prevent duplicate application sends; a repeated failed or completed request never retries automatically. The local app clearly labels the provider simulated and never claims an email was sent. No autonomous follow-ups, AI sending/calls, bulk campaigns, or calendar integration exists. Real Gmail OAuth/sending is not configured; it requires a future, separately reviewed provider adapter and account/OAuth setup. A process crash during a real provider attempt would require manual reconciliation of `sending` state before retrying; automatic retries are intentionally absent.
-## Phase 9 â€” Fairness and audit (implemented locally)
+## Phase 9 — Fairness and audit (implemented locally)
 
 **Implementation/files:** `server/services/fairness-audit.ts` derives project-level evaluation activity, evidence-reference coverage, missing findings, resume/profile coverage, advisory rubric review flags, and same-rubric descriptive consistency indicators from tenant/project-scoped persisted records. Consistency uses the latest immutable run per application and rubric version, includes run/application references and evidence IDs, and explicitly explains that variation is not evidence of bias or discrimination. Criteria are never rewritten and flags do not alter scores or results. `GET /api/projects/:projectId/fairness` and project audit routes use server-side project view authorization. The audit query maps project, application, import, processing, evaluation, shortlist, interview and communications resource IDs to the requested project, and also scopes by the authenticated tenant. `GET /api/projects/:projectId/audit` supports event, actor, date and text filters; `GET /api/projects/:projectId/audit/export` streams a CSV report with spreadsheet-formula escaping. The React Fairness & Audit page selects a project, displays descriptive activity/evidence/missing information, advisory criteria flags, consistency examples, searchable/filterable audit history, and an export action. No schema or migration was needed; the feature derives from existing immutable evaluation and append-only audit records.
 
@@ -171,7 +173,7 @@
 
 **Acceptance achieved:** project users with view access can inspect activity and evidence coverage; missing evidence is displayed without being scored as negative; potential criterion concerns are advisory; consistency information is transparent and sourced to persisted runs/evidence; audit search/export remains project/tenant scoped; evaluation records and append-only audit events are read-only. This is not a bias/discrimination detector or a legal compliance assessment, and it makes no hiring or application-status decisions.
 
-## Phase 10 â€” Final hardening (implemented locally)
+## Phase 10 — Final hardening (implemented locally)
 
 **Review and fixes:** reviewed session/authentication and authorization paths, origin checks, tenant/project query scoping, private document reads, strict request schemas, transaction/audit patterns, worker lease/retry behavior, migrations, error/log redaction, key frontend states and local startup configuration. Fixed two idempotency issues in `server/services/applications.ts`: public request replay is rechecked inside the project/email-serialized transaction and cleans up a duplicate staged object; private upload retries compare both filename and SHA-256 content. Reworked `FairnessAuditService` audit scoping/filter/count/page queries to execute in PostgreSQL with project resource-type matching and database pagination. No dependency or schema change was needed.
 
@@ -183,7 +185,7 @@
 
 **Readiness:** suitable for continued local development and review; not production-ready. Production identity, verified provider/model access, Gmail OAuth/delivery, backup/restore, retention/deletion, monitoring, operational recovery and a separate hosting/security review remain release gates. No automated rejection, shortlist, contact, call, or hiring decision was introduced.
 
-## Phase 11 â€” End-to-end verification and project/application deletion (implemented locally)
+## Phase 11 — End-to-end verification and project/application deletion (implemented locally)
 
 **Implementation:** `recruitment_projects.deleted_at` and `applications.deleted_at` provide soft deletion. `DELETE /api/projects/:projectId` and `DELETE /api/applications/:applicationId` require an active project-manager membership derived from the authenticated session and enforce same-origin mutation checks. Project deletion marks its active applications deleted, archives the project, clears `published_at` (retaining the opaque public ID), cancels queued/processing document jobs and queued/processing/retryable evaluation items, and appends one `application.deleted` event per changed application plus `project.deleted` with the affected count in the same transaction. Application deletion performs the equivalent scoped operation. Repeated authorized requests are idempotent and do not add duplicate audit events. Physical deletion remains blocked by restrictive foreign keys.
 
@@ -199,7 +201,7 @@
 
 ## Dependency and compatibility baseline
 
-Installed for Phase 2A: Drizzle ORM 0.45.4, Drizzle Kit 0.31.11, `pg` 8.23.1 and `@types/pg` 8.23.1. Other future candidates include parser/OCR and malware scanner, Google OAuth/Gmail API, and optional BullMQ + Redis client only for independent ingestion jobs. Existing dependencies also include Eve 1.10.0, AI SDK `^7.0.172`, Zod 4.6.7, `@vercel/connect` 2.9.2, and TypeScript 7.0.2. Eveâ€™s Vite docs specify Vite 8.3+ and its package lists React 19 as an optional peer. Drizzle's PostgreSQL integration supports `node-postgres`; current BullMQ docs specify Redis 6.2+ for its documented setup. Develop and verify on Node 26/npm on Windows. Production provider packages and host compatibility are considered only in Phase 10, after local acceptance.
+Installed for Phase 2A: Drizzle ORM 0.45.4, Drizzle Kit 0.31.11, `pg` 8.23.1 and `@types/pg` 8.23.1. Other future candidates include parser/OCR and malware scanner, Google OAuth/Gmail API, and optional BullMQ + Redis client only for independent ingestion jobs. Existing dependencies also include Eve 1.10.0, AI SDK `^7.0.172`, Zod 4.6.7, `@vercel/connect` 2.9.2, and TypeScript 7.0.2. Eve’s Vite docs specify Vite 8.3+ and its package lists React 19 as an optional peer. Drizzle's PostgreSQL integration supports `node-postgres`; current BullMQ docs specify Redis 6.2+ for its documented setup. Develop and verify on Node 26/npm on Windows. Production provider packages and host compatibility are considered only in Phase 10, after local acceptance.
 
 ## Cross-phase gates
 

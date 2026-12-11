@@ -68,6 +68,24 @@ export const resumeProfileExtractionSchema = z.object({
   inferences: z.array(z.object({ field: z.string().trim().min(1).max(200), value: z.string().trim().min(1).max(1_000) }).strict()),
 }).strict();
 
+function compactModelSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
+  if (schema instanceof z.ZodObject) {
+    const shape = Object.fromEntries(Object.entries(schema.shape).map(([key, value]) => [key, compactModelSchema(value)]));
+    return z.object(shape);
+  }
+  if (schema instanceof z.ZodArray) return z.array(compactModelSchema(schema.element as z.ZodTypeAny));
+  if (schema instanceof z.ZodNullable) return compactModelSchema(schema.unwrap() as z.ZodTypeAny).nullable();
+  if (schema instanceof z.ZodString) return z.string();
+  return schema;
+}
+
+/**
+ * Keep the model-facing shape complete while omitting descriptive string/array
+ * constraints and strict-object metadata that consume provider prompt tokens.
+ * The full schema above remains the authoritative validator after model output.
+ */
+export const resumeProfileExtractionModelSchema = compactModelSchema(resumeProfileExtractionSchema) as z.ZodType<ResumeProfileExtraction>;
+
 export const evidenceExtractionMethodSchema = z.enum(["pdf_text", "ocr"]);
 
 export const storedEvidenceSchema = z.object({

@@ -14,9 +14,10 @@ import { extractPdfPages } from "./page-processing.ts";
 import { EveProfileExtractor, RESUME_PROMPT_VERSION } from "./eve-profile-extractor.ts";
 import { buildStoredProfile } from "./profile-builder.ts";
 import { ProcessingFailure } from "./types.ts";
+import { resolveAIModelConfig } from "../../agent/lib/ai-config.ts";
 
 const PIPELINE = "resume-pipeline-v1";
-const MODEL = "openai/gpt-6-luna-fast";
+const MODEL = resolveAIModelConfig().modelId;
 const LEASE_MS = 10 * 60_000;
 
 export class ResumeProcessingWorker {

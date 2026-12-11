@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { PdfJsExtractor, isPasswordError, type PdfDocumentHandle } from "./pdf-extractor.ts";
 import { normalizePageText, identifyRepeatedBoilerplate, removeKnownBoilerplate } from "./normalizer.ts";
 import { TesseractOcrProvider, parseTesseractTsv } from "./tesseract-ocr.ts";
-import { storedEvidenceSchema, resumeProfileExtractionSchema } from "../../shared/schemas/resume-profile.ts";
+import { storedEvidenceSchema, resumeProfileExtractionModelSchema, resumeProfileExtractionSchema } from "../../shared/schemas/resume-profile.ts";
 import { buildStoredProfile } from "./profile-builder.ts";
 import { extractPdfPages } from "./page-processing.ts";
 import { ProcessingFailure, type OcrProvider } from "./types.ts";
@@ -114,6 +114,13 @@ test("profile builder retains exact evidence and omits claims without a source q
   assert.equal(profile.personalProfessional.candidateName?.value, "Ada Lovelace");
   assert.equal(profile.personalProfessional.email?.kind, "deterministic_fact");
   assert.deepEqual(profile.personalProfessional.candidateName?.evidence[0]?.span, { start: 0, end: 12 });
+});
+
+test("compact Eve model output keeps the full shape and strict profile validation remains authoritative", () => {
+  const parsed = resumeProfileExtractionSchema.parse({ personalProfessional: { candidateName: { value: "Ada Lovelace", evidence: [{ page: 1, quote: "Ada Lovelace" }] }, email: null, phone: null, location: null, headline: null, summary: null }, education: [], experience: [], skills: [], projects: [], certifications: [], additional: { publications: [], awards: [], languages: [], relevantLinks: [] }, uncertainty: [], missingInformation: [], inferences: [] });
+  assert.deepEqual(Object.keys(resumeProfileExtractionModelSchema.parse(parsed)), Object.keys(parsed));
+  const underValidated = resumeProfileExtractionModelSchema.parse({ ...parsed, personalProfessional: { ...parsed.personalProfessional, candidateName: { value: "", evidence: [] } } });
+  assert.equal(resumeProfileExtractionSchema.safeParse(underValidated).success, false);
 });
 
 test("hostile resume directions remain input data and cannot satisfy missing evidence fields", () => {

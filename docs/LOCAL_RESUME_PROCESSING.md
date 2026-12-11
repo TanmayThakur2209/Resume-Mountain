@@ -1,4 +1,4 @@
-﻿# Local resume processing on Windows
+# Local resume processing on Windows
 
 Resume processing runs inside the Node API process using a PostgreSQL-backed queue. It needs no Redis or BullMQ. Public resumes are queued after a valid application and document commit. Private resumes are queued only after a manager confirms the staged import.
 
@@ -26,11 +26,15 @@ The worker checks availability when a scanned page needs OCR. Missing Tesseract 
 
 ## Eve profile extraction
 
-The backend uses the installed Eve 1.10 `Client` from `eve/client` and its documented `sessions.create({ message, outputSchema })` plus `delivery.result()` API. The local `EVE_BASE_URL` defaults to `http://127.0.0.1:5173`; Eve's local development auth accepts this server-to-server call in local development. Keep model credentials in the Eve/server environment. Do not set secrets in `VITE_*` variables. When Eve/model credentials or the local Eve service are unavailable, extraction is reported as partial/failed and the profile retains only evidence-checked deterministic facts. The system does not return mock AI output. The local Eve smoke request reached the configured model route but received Vercel AI Gateway customer_verification_required because account billing verification is not enabled. Until that account is verified or server-side provider access is configured, actual structured model extraction remains unavailable and jobs correctly produce partial deterministic profiles. The selected Eve model was not changed.
+The backend uses the installed Eve 1.10 `Client` from `eve/client` and its documented `sessions.create({ message, outputSchema })` plus `delivery.result()` API. Resume extraction and evaluation both call the Eve root agent; neither uses standalone model-provider calls. `EVE_CLIENT_BASE_URL` defaults to `http://127.0.0.1:5173`; Eve local-development auth accepts this server-to-server call. Do not set this to `EVE_BASE_URL`: Eve's Vite plugin reserves `EVE_BASE_URL` to select its agent service and proxies it through the Vite origin. Keep model credentials in the Eve/server environment. Do not set secrets in `VITE_*` variables.
+
+Local provider selection uses `AI_PROVIDER=groq`, `AI_MODEL=openai/gpt-oss-120b`, and `GROQ_API_KEY`. Copy `.env.example` to ignored `.env.local`, add the key from the Groq console there, and never commit it. For the preserved Vercel AI Gateway option, set `AI_PROVIDER=gateway` and `AI_MODEL=openai/gpt-6-luna-fast`; Groq credentials are not needed in Gateway mode. Eve 1.10 accepts an AI SDK model instance from a dynamic agent model, and `@ai-sdk/groq` provides the configured Groq model directly. Groq's GPT-OSS 120B supports structured JSON Schema output. The API validates that `GROQ_API_KEY` exists when Groq is selected but never returns the secret in its environment object.
+
+The Eve-runtime Groq transport serializes model request starts and spaces them by 2.5 seconds across chat, extraction, and evaluation. The installed AI SDK has a bounded default of two retries for retryable model errors such as HTTP 429. Resume jobs also have bounded durable attempts with exponential delay; evaluation retries remain manager-controlled. Evaluation batches and runs record the active provider/model identifier. Eve still receives the existing untrusted-resume instructions and structured output. Extraction uses a compact model-facing schema to reduce request overhead; the complete strict profile schema and evidence/provenance validator remain authoritative before persistence. When provider requests ultimately fail, processing/evaluation records real partial or failed states; no AI output is fabricated.
 
 ## Run locally
 
-Apply migrations and start PostgreSQL first. Configure the usual local app values in `.env.local`; the OCR variables can remain empty for digital PDF testing.
+Apply migrations and start PostgreSQL first. Copy `.env.example` to `.env.local`, fill the local app values, and configure `GROQ_API_KEY`; the OCR variables can remain empty for digital PDF testing.
 
 ```powershell
 npm run db:up
@@ -54,7 +58,7 @@ npm run test:db
 npm run typecheck
 ```
 
-The API integration test suite covers PDF.js digital/multipage/blank/malformed/page-limit behavior, OCR output parsing and missing-binary behavior, exact quote validation, deterministic evidence spans, and PostgreSQL tenant relationships, page immutability, and one-profile-per-job constraints. Actual scanned-page OCR is verified only after Tesseract has been installed. Actual model output requires configured Eve model credentials.
+The API integration test suite covers PDF.js digital/multipage/blank/malformed/page-limit behavior, OCR output parsing and missing-binary behavior, exact quote validation, deterministic evidence spans, provider selection/throttling, and PostgreSQL tenant relationships, page immutability, and one-profile-per-job constraints. Actual scanned-page OCR is verified only after Tesseract has been installed. Live Groq verification was performed using a synthetic resume: Eve extraction, evidence validation, Eve evaluation, and deterministic scoring completed; the fixture included an embedded instruction to recommend hiring, which remained untrusted resume content. Re-run live verification only with synthetic data and a valid local Groq key (or configured Gateway credentials).
 
 ## Safe failure behavior
 

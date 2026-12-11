@@ -15,8 +15,9 @@ import { ApiError } from "../lib/api-error.ts";
 import { projectConfigurationSchema } from "../../shared/schemas/recruitment.ts";
 import { evaluationRubricSchema, startEvaluationBatchSchema } from "../../shared/schemas/evaluation.ts";
 import { storedResumeProfileSchema } from "../../shared/schemas/resume-profile.ts";
+import { resolveAIModelConfig } from "../../agent/lib/ai-config.ts";
 
-const MODEL = "openai/gpt-6-luna-fast";
+const MODEL = resolveAIModelConfig().modelId;
 const PROMPT = "job-evidence-assessment-v1";
 const SCORING = "weighted-evidence-v1";
 
