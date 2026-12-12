@@ -224,9 +224,9 @@ Dedicated instructions define recruitment-specific behavior, evidence requiremen
 
 Resume extraction and evaluation are performed through Eve, producing structured outputs that the application validates before persistence.
 
-**Agent Interface**
+**Development Chat Boundary**
 
-A dedicated Eve-powered interface provides conversational recruitment assistance within the application.
+A development chat panel component exists, but it is not currently mounted in the application. It is separate from candidate processing and evaluation. Resume extraction and evaluation run through the backend's Eve client and are initiated by their respective application workflows.
 
 **Model Provider Abstraction**
 
@@ -450,7 +450,7 @@ The following conversations illustrate the intended recruitment assistance exper
 | Background processing | PostgreSQL-backed workers |
 | Authentication | Session-based local development authentication |
 | File storage | Local filesystem provider |
-| Testing | Vitest, PostgreSQL integration tests |
+| Testing | Node.js built-in test runner, PostgreSQL integration tests |
 | Infrastructure | Docker Compose |
 
 ---
@@ -489,7 +489,7 @@ Windows PowerShell:
 Copy-Item .env.example .env.local
 ```
 
-Configure the variables documented in `.env.example`.
+Edit `.env.local` and replace the placeholder values. Keep `DATABASE_URL`'s username, password, host, port, and database aligned with the `POSTGRES_*` settings. Set `LOCAL_AUTH_USER_ID` and `LOCAL_AUTH_TENANT_ID` to valid UUIDs and set a local password of at least 12 characters. For live resume extraction and evaluation, set `AI_PROVIDER=groq` and provide `GROQ_API_KEY`; keep it server-side. The Gateway option remains available by setting `AI_PROVIDER=gateway` and configuring its provider credentials.
 
 Relevant configuration includes:
 
@@ -498,13 +498,13 @@ Relevant configuration includes:
 | `DATABASE_URL` | PostgreSQL connection |
 | `AUTH_PROVIDER` | Authentication provider |
 | `APP_BASE_URL` | Application origin |
-| `AI_PROVIDER` | Selected model provider, where supported |
-| `AI_MODEL` | Selected language model, where supported |
-| `GROQ_API_KEY` | Groq authentication, where supported |
+| `AI_PROVIDER` | `groq` or the preserved `gateway` option |
+| `AI_MODEL` | Provider model identifier; Groq defaults to `openai/gpt-oss-120b` |
+| `GROQ_API_KEY` | Server-side key required when using Groq |
 
 Use the repository's current environment template as the authoritative configuration reference.
 
-Local authentication requires valid development identity configuration. Replace any placeholder identity values according to the setup documentation.
+The local bootstrap only creates the first development user and organization in an empty database. It will not change existing identities or memberships.
 
 Never commit `.env.local` or API credentials.
 
@@ -520,13 +520,21 @@ npm run db:up
 npm run db:migrate
 ```
 
-### 6. Start the Backend
+### 6. Create the First Local Manager
+
+Run this once for a new, empty local database. It creates the configured development user, organization, and owner membership. It refuses to change existing identities or roles.
+
+```powershell
+npm run db:seed:local
+```
+
+### 7. Start the Backend
 
 ```bash
 npm run dev:api
 ```
 
-### 7. Start the Frontend
+### 8. Start the Frontend
 
 Open a separate terminal:
 
@@ -534,15 +542,15 @@ Open a separate terminal:
 npm run dev
 ```
 
-### 8. Open the Application
+### 9. Open the Application
 
 | Service | URL |
 |---|---|
-| Application | http://127.0.0.1:5173 |
-| Backend health | http://127.0.0.1:3001/api/health |
-| Backend readiness | http://127.0.0.1:3001/api/ready |
+| Application | http://localhost:5173 |
+| Backend health | http://localhost:3001/api/health |
+| Backend readiness | http://localhost:3001/api/ready |
 
-The configured application origin must match the frontend browser origin.
+Use `http://localhost:5173` consistently. The browser origin must exactly match `APP_BASE_URL` for origin validation; `127.0.0.1` and `localhost` are different browser origins.
 
 ---
 
@@ -632,18 +640,20 @@ External provider data-handling policies must be reviewed before processing conf
 
 ## Testing and Verification
 
-The latest completed implementation verification reported:
+Local verification performed on 2026-12-12:
 
 | Verification | Result |
 |---|---|
-| API tests | 87 passed |
-| PostgreSQL integration tests | 10 passed |
+| API tests | 105 passed |
+| PostgreSQL integration tests | 9 passed, 1 failed |
 | TypeScript type checking | Passed |
-| Fresh database migrations | Passed |
 | Database schema checks | Passed |
-| Frontend production build | Passed |
-| Eve build | Passed in isolated workspace |
-| Git diff validation | Passed |
+| Frontend production build | Passed, with a large-chunk warning |
+| Eve build | Failed while renaming the existing `.output` directory (`EPERM`) after compilation |
+| Private-import smoke workflow | Import and audit completed; synthetic resume processing was partial (`unsupported_evidence`), so evaluation was not reached |
+| Browser end-to-end workflow | Not run; no browser automation runner is installed |
+
+The database-test failure expects exactly one expired session but found seven in the existing local database. The test was run without resetting or deleting existing data. The synthetic smoke-test project and application were soft-deleted; audit history was preserved. No evaluation batch was started during that run.
 
 Run the verification suite locally:
 
@@ -665,11 +675,10 @@ Resume Mountain has implemented its core recruitment workflows, including projec
 
 The following areas require additional verification or configuration:
 
-- Live Groq inference through Eve.
-- End-to-end AI extraction and evaluation quality.
+- Reliable end-to-end AI extraction and evaluation quality. The latest synthetic private-import run produced a partial profile and did not reach evaluation.
 - Measured throughput for 600+ applications.
 - Real OCR execution on scanned resumes.
-- Browser-based end-to-end verification.
+- Browser-based end-to-end verification; no browser automation runner is currently installed.
 - Real Gmail delivery.
 - Production authentication.
 - Formal document retention and purge policies.
