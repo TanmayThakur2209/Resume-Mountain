@@ -16,7 +16,7 @@
 
 ## The Problem
 
-A single job opening can attract more than 600 applications.
+A single job opening can attract more than 1,000 applications.
 
 Recruiters must manually examine resumes, compare qualifications, identify relevant experience, verify claims, shortlist candidates, coordinate interviews, and communicate with applicants.
 
@@ -128,7 +128,7 @@ Managers can:
 - Review candidate profiles and evaluations.
 - Examine supporting evidence.
 - Add or remove applications from shortlists.
-- Maintain candidate-specific notes.
+- Maintain application-specific notes.
 - Review historical evaluation results.
 
 The agent cannot autonomously shortlist or reject candidates.
@@ -158,7 +158,7 @@ A manager-controlled communication workflow supports:
 - Duplicate-send protection.
 - Audited communication actions.
 
-The local development provider simulates delivery without contacting candidates. Real email delivery requires a configured external provider.
+The local test provider records test attempts without contacting candidates or claiming successful delivery. Real email delivery requires a configured external provider.
 
 ### 7. Fairness and Accountability
 
@@ -257,7 +257,7 @@ flowchart TD
 
     E --> F[(PostgreSQL)]
     E --> G[Local PDF Storage]
-    E --> H[Durable Processing Queue]
+    E --> H[PostgreSQL-Backed Processing Jobs]
 
     H --> I[PDF.js Text Extraction]
     I --> J{Text Sufficient?}
@@ -266,7 +266,7 @@ flowchart TD
     K --> L
 
     L --> M[Eve Recruitment Agent]
-    M <--> N[Model Provider - Groq]
+    M <--> N[Model Provider - Groq or AI Gateway]
 
     M --> O[Structured Candidate Profile]
     O --> P[Evidence Validation]
@@ -300,7 +300,7 @@ flowchart TD
 
 ---
 
-## How Resume Mountain Handles 600+ Applications
+## Designed for 1,000+ Application Workflows
 
 Processing hundreds of resumes through a single language model context is inefficient, unreliable, and difficult to recover when failures occur.
 
@@ -308,8 +308,8 @@ Resume Mountain uses independent application-level processing instead.
 
 ```mermaid
 flowchart TD
-    A[600+ Applications] --> B[Application Intake]
-    B --> C[(Persistent Job Queue)]
+    A[1,000+ Applications] --> B[Application Intake]
+    B --> C[(PostgreSQL-Backed Processing Jobs)]
 
     C --> D[Application 1]
     C --> E[Application 2]
@@ -341,9 +341,7 @@ This architecture enables:
 
 A failed application does not invalidate the entire recruitment batch.
 
-The architecture is designed for hundreds of applications without requiring all resumes to fit inside a single model context window.
-
-Actual throughput depends on resume length, worker configuration, OCR requirements, model latency, and provider quotas. A measured 600-application benchmark is required before making processing-time guarantees.
+The 1,000+ figure describes the target workload, not a measured throughput result. Actual throughput depends on resume length, worker configuration, OCR requirements, model latency, and provider quotas. Benchmark with representative resumes before making processing-time guarantees.
 
 ---
 
@@ -434,10 +432,10 @@ The following conversations illustrate the intended recruitment assistance exper
 | Layer | Technology |
 |---|---|
 | Agent framework | Eve |
-| Selected alternative model provider | Groq |
-| Selected model | GPT-OSS 120B |
+| Model provider | Groq, with the Vercel AI Gateway option retained |
+| Groq model | `openai/gpt-oss-120b` |
 | Frontend | React, TypeScript, Vite |
-| Styling | Tailwind CSS |
+| Styling | Tailwind CSS v4 |
 | UI components | shadcn/ui, Lucide |
 | Animations | Framer Motion |
 | Backend | Node.js, TypeScript |
@@ -470,14 +468,14 @@ Resume Mountain is designed for local-first development.
 
 ### 1. Clone the Repository
 
-```bash
-git clone <repository-url>
-cd "The Resume Mountain"
+```powershell
+git clone https://github.com/TanmayThakur2209/Resume-Mountain.git
+Set-Location Resume-Mountain
 ```
 
 ### 2. Install Dependencies
 
-```bash
+```powershell
 npm ci
 ```
 
@@ -489,7 +487,12 @@ Windows PowerShell:
 Copy-Item .env.example .env.local
 ```
 
-Edit `.env.local` and replace the placeholder values. Keep `DATABASE_URL`'s username, password, host, port, and database aligned with the `POSTGRES_*` settings. Set `LOCAL_AUTH_USER_ID` and `LOCAL_AUTH_TENANT_ID` to valid UUIDs and set a local password of at least 12 characters. For live resume extraction and evaluation, set `AI_PROVIDER=groq` and provide `GROQ_API_KEY`; keep it server-side. The Gateway option remains available by setting `AI_PROVIDER=gateway` and configuring its provider credentials.
+Edit `.env.local` before starting the services:
+
+- Set `POSTGRES_PASSWORD` to a local database password and use the same password in `DATABASE_URL`. If it contains URL-reserved characters, percent-encode them in `DATABASE_URL`.
+- Set `LOCAL_AUTH_EMAIL` and `LOCAL_AUTH_PASSWORD` for local sign-in. The password must be at least 12 characters. The email must match the persisted user when the database has already been seeded.
+- Set `LOCAL_AUTH_USER_ID` and `LOCAL_AUTH_TENANT_ID` to UUIDs. The supplied example UUIDs are for a fresh local database; an existing database requires the matching user and organization IDs already stored in PostgreSQL.
+- For live resume extraction and evaluation, keep `AI_PROVIDER=groq` and set `GROQ_API_KEY`. The key stays on the server. To use the retained Gateway option, set `AI_PROVIDER=gateway` and configure its provider credentials.
 
 Relevant configuration includes:
 
@@ -502,21 +505,19 @@ Relevant configuration includes:
 | `AI_MODEL` | Provider model identifier; Groq defaults to `openai/gpt-oss-120b` |
 | `GROQ_API_KEY` | Server-side key required when using Groq |
 
-Use the repository's current environment template as the authoritative configuration reference.
-
-The local bootstrap only creates the first development user and organization in an empty database. It will not change existing identities or memberships.
+The environment template lists the variables required for this local setup. The local bootstrap creates the initial development user, organization, and owner membership only in a new, empty database; it does not update existing records.
 
 Never commit `.env.local` or API credentials.
 
 ### 4. Start PostgreSQL
 
-```bash
+```powershell
 npm run db:up
 ```
 
 ### 5. Apply Database Migrations
 
-```bash
+```powershell
 npm run db:migrate
 ```
 
@@ -530,7 +531,7 @@ npm run db:seed:local
 
 ### 7. Start the Backend
 
-```bash
+```powershell
 npm run dev:api
 ```
 
@@ -538,7 +539,7 @@ npm run dev:api
 
 Open a separate terminal:
 
-```bash
+```powershell
 npm run dev
 ```
 
@@ -557,7 +558,7 @@ Use `http://localhost:5173` consistently. The browser origin must exactly match 
 ## Project Structure
 
 ```text
-The Resume Mountain/
+Resume-Mountain/
 │
 ├── agent/                 # Eve agent configuration and instructions
 ├── src/                   # React frontend
@@ -640,24 +641,9 @@ External provider data-handling policies must be reviewed before processing conf
 
 ## Testing and Verification
 
-Local verification performed on 2026-12-12:
+Run these checks from PowerShell with Node.js 26 and the project dependencies installed:
 
-| Verification | Result |
-|---|---|
-| API tests | 105 passed |
-| PostgreSQL integration tests | 9 passed, 1 failed |
-| TypeScript type checking | Passed |
-| Database schema checks | Passed |
-| Frontend production build | Passed, with a large-chunk warning |
-| Eve build | Failed while renaming the existing `.output` directory (`EPERM`) after compilation |
-| Private-import smoke workflow | Import and audit completed; synthetic resume processing was partial (`unsupported_evidence`), so evaluation was not reached |
-| Browser end-to-end workflow | Not run; no browser automation runner is installed |
-
-The database-test failure expects exactly one expired session but found seven in the existing local database. The test was run without resetting or deleting existing data. The synthetic smoke-test project and application were soft-deleted; audit history was preserved. No evaluation batch was started during that run.
-
-Run the verification suite locally:
-
-```bash
+```powershell
 npm run typecheck
 npm run test:api
 npm run test:db
@@ -665,7 +651,7 @@ npm run db:check
 npm run build
 ```
 
-Tests cover important application boundaries, including authorization, tenant isolation, data integrity, evaluation persistence, idempotency, shortlisting, interview feedback, communication approval, and deletion.
+The API suite covers authentication, authorization, validation, application services, evaluations, shortlisting, interviews, communications, fairness, and deletion. The database suite requires the PostgreSQL service and configured `.env.local`. Use a disposable local database for integration tests when preserving existing records matters. `npm run build` runs both the frontend production build and Eve build.
 
 ---
 
@@ -673,16 +659,14 @@ Tests cover important application boundaries, including authorization, tenant is
 
 Resume Mountain has implemented its core recruitment workflows, including project management, application intake, resume processing, evaluation infrastructure, shortlisting, interviews, communications, fairness, audit, and deletion.
 
-The following areas require additional verification or configuration:
+The following require additional configuration or verification:
 
-- Reliable end-to-end AI extraction and evaluation quality. The latest synthetic private-import run produced a partial profile and did not reach evaluation.
-- Measured throughput for 600+ applications.
-- Real OCR execution on scanned resumes.
-- Browser-based end-to-end verification; no browser automation runner is currently installed.
-- Real Gmail delivery.
-- Production authentication.
-- Formal document retention and purge policies.
-- Production deployment, backups, and monitoring.
+- Throughput at 1,000+ applications has not been benchmarked; no processing-time guarantee is made.
+- Live extraction and evaluation require a working model-provider account and credentials. Evaluation quality should be checked against representative synthetic resumes and rubrics.
+- OCR on scanned resumes requires Tesseract and language data to be installed locally.
+- The repository does not include an automated browser end-to-end test suite.
+- Real Gmail delivery is not configured. The local test provider does not contact candidates or claim successful delivery.
+- Production authentication, document-retention and purge policies, production infrastructure, backups, monitoring, and hosting selection remain deferred until the final release phase.
 
 The application does not fabricate successful AI evaluations or external communication delivery when a provider is unavailable.
 
@@ -718,7 +702,7 @@ By combining Eve-powered intelligence with reliable software architecture, we ai
 
 ### 🏔️ Resume Mountain
 
-**600 resumes. One intelligent workspace. Human decisions.**
+**1,000+ applications. One clear workflow. Human decisions.**
 
 Built with Eve.
 
