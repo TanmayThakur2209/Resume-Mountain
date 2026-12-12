@@ -68,10 +68,13 @@ test("filename sanitation is display metadata only", () => {
 });
 
 test("storage config rejects roots inside or above the repository", () => {
-  assert.throws(() => parseLocalStorageConfig({ LOCAL_STORAGE_ROOT: "relative\\uploads" } as NodeJS.ProcessEnv, "C:\\work\\project"));
-  assert.throws(() => parseLocalStorageConfig({ LOCAL_STORAGE_ROOT: "C:\\work\\project\\uploads" } as NodeJS.ProcessEnv, "C:\\work\\project"));
-  assert.throws(() => parseLocalStorageConfig({ LOCAL_STORAGE_ROOT: "C:\\work" } as NodeJS.ProcessEnv, "C:\\work\\project"));
-  assert.equal(parseLocalStorageConfig({ LOCAL_STORAGE_ROOT: "C:\\local-data\\resume-mountain" } as NodeJS.ProcessEnv, "C:\\work\\project").maxDocumentSizeBytes, 20 * 1024 * 1024);
+  const base = resolve(tmpdir(), "resume-mountain-config-test");
+  const project = join(base, "work", "project");
+  const env = (root: string) => ({ LOCAL_STORAGE_ROOT: root } as NodeJS.ProcessEnv);
+  assert.throws(() => parseLocalStorageConfig(env(join("relative", "uploads")), project));
+  assert.throws(() => parseLocalStorageConfig(env(join(project, "uploads")), project));
+  assert.throws(() => parseLocalStorageConfig(env(join(base, "work")), project));
+  assert.equal(parseLocalStorageConfig(env(join(base, "local-data", "resume-mountain")), project).maxDocumentSizeBytes, 20 * 1024 * 1024);
 });
 
 async function readAll(stream: Readable): Promise<Buffer> {
