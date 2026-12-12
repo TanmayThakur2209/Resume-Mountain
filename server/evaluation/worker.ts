@@ -96,7 +96,7 @@ export class EvaluationWorker {
       }
       const profile = storedResumeProfileSchema.parse(profileRow.profileData);
       const rubric = evaluationRubricSchema.parse(batch.rubricSnapshot);
-      const evidence = collectProfileEvidence(profile);
+      const evidence = collectProfileEvidence(profile, item.answerSnapshot);
       if (!evidence.length) throw new Error("profile_missing");
       const rawOutput = await this.provider.evaluate({ job: batch.projectConfigurationSnapshot, rubric, profile, evidence });
       const result = validateAndScoreEvaluation({ rawOutput, rubric, evidence });

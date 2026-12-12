@@ -6,19 +6,19 @@ import { PostgresProjectMembershipRepository } from "../db/repositories/project-
 import { getDatabase } from "../db/client.ts";
 import { applications } from "../db/schema/applications.ts";
 import { candidates } from "../db/schema/candidates.ts";
-import { applicationProfileSnapshots } from "../db/schema/application-data.ts";
+import { applicationAnswers, applicationProfileSnapshots, applicationQuestions } from "../db/schema/application-data.ts";
 import { projectConfigurationVersions } from "../db/schema/project-configurations.ts";
 import { recruitmentProjects } from "../db/schema/projects.ts";
 import { evaluationBatchItems, evaluationBatches, evaluationRuns, evaluationRubricVersions } from "../db/schema/evaluations.ts";
 import { insertAuditEvent } from "../audit/service.ts";
 import { ApiError } from "../lib/api-error.ts";
 import { projectConfigurationSchema } from "../../shared/schemas/recruitment.ts";
-import { evaluationRubricSchema, startEvaluationBatchSchema } from "../../shared/schemas/evaluation.ts";
+import { evaluationAnswerSnapshotSchema, evaluationRubricSchema, startEvaluationBatchSchema, type EvaluationAnswerSnapshot } from "../../shared/schemas/evaluation.ts";
 import { storedResumeProfileSchema } from "../../shared/schemas/resume-profile.ts";
 import { resolveAIModelConfig } from "../../agent/lib/ai-config.ts";
 
 const MODEL = resolveAIModelConfig().modelId;
-const PROMPT = "job-evidence-assessment-v1";
+const PROMPT = "job-evidence-assessment-v2";
 const SCORING = "weighted-evidence-v1";
 
 export class EvaluationService {
@@ -86,6 +86,30 @@ export class EvaluationService {
       for (const row of profileRows) if (!profiles.has(row.applicationId)) profiles.set(row.applicationId, row);
       if (profiles.size !== input.applicationIds.length) throw new ApiError(409, "profile_required", "Every selected application must have a completed profile snapshot before evaluation.");
       for (const profile of profiles.values()) storedResumeProfileSchema.parse(profile.profileData);
+      const answerRows = await tx.select({
+        answerId: applicationAnswers.id,
+        applicationId: applicationAnswers.applicationId,
+        questionId: applicationAnswers.questionId,
+        questionText: applicationAnswers.questionTextSnapshot,
+        questionType: applicationAnswers.questionTypeSnapshot,
+        answerValue: applicationAnswers.answerValue,
+        displayOrder: applicationQuestions.displayOrder,
+      }).from(applicationAnswers).innerJoin(applicationQuestions, and(
+        eq(applicationQuestions.organizationId, applicationAnswers.organizationId),
+        eq(applicationQuestions.projectId, applicationAnswers.projectId),
+        eq(applicationQuestions.id, applicationAnswers.questionId),
+      )).where(and(
+        eq(applicationAnswers.organizationId, session.user.tenantId),
+        inArray(applicationAnswers.applicationId, input.applicationIds),
+      )).orderBy(asc(applicationAnswers.applicationId), asc(applicationQuestions.displayOrder), asc(applicationAnswers.createdAt), asc(applicationAnswers.id));
+      const answersByApplication = new Map<string, EvaluationAnswerSnapshot[]>();
+      for (const row of answerRows) {
+        const { applicationId, displayOrder: _displayOrder, ...answerData } = row;
+        const snapshot = evaluationAnswerSnapshotSchema.parse(answerData);
+        const answers = answersByApplication.get(applicationId) ?? [];
+        answers.push(snapshot);
+        answersByApplication.set(applicationId, answers);
+      }
       const [inserted] = await tx.insert(evaluationBatches).values({
         organizationId: session.user.tenantId, projectId, requestedByUserId: session.user.userId,
         idempotencyKey: input.idempotencyKey, requestHash, projectConfigurationVersion: configVersion.version,
@@ -100,7 +124,7 @@ export class EvaluationService {
       }
       await tx.insert(evaluationBatchItems).values(input.applicationIds.map((applicationId) => {
         const profile = profiles.get(applicationId)!;
-        return { organizationId: session.user.tenantId, projectId, batchId: inserted!.id, applicationId, profileSnapshotId: profile.id, profileVersion: profile.version };
+        return { organizationId: session.user.tenantId, projectId, batchId: inserted!.id, applicationId, profileSnapshotId: profile.id, profileVersion: profile.version, answerSnapshot: answersByApplication.get(applicationId) ?? [] };
       }));
       await insertAuditEvent(tx, { organizationId: session.user.tenantId, actorType: "user", actorUserId: session.user.userId, eventType: "evaluation.batch_started", resourceType: "evaluation_batch", resourceId: inserted!.id, metadata: { projectId, selectedCount: input.applicationIds.length, rubricVersion: rubricVersion.version } });
       return { id: inserted!.id, status: inserted!.status, selectedCount: inserted!.selectedCount, reused: false };

@@ -138,7 +138,9 @@ export function normalizeResumeProfileExtractionModelOutput(value: unknown): unk
   out.certifications = out.certifications.map((row: any) => Object.fromEntries(profileFields.certifications!.map((field) => [field, row[field] ?? null])));
   out.uncertainty = (model.u ?? []).map((item) => ({ field: item.f, detail: item.d, evidence: item.n && item.q ? [{ page: item.n, quote: item.q }] : [] }));
   out.missingInformation = (model.mi ?? []).map((item) => ({ field: item.f, reason: item.r }));
-  if (model.f === null || model.u === null || model.mi === null) out.missingInformation.push({ field: "extraction.sections", reason: "The model omitted a section list; review source completeness." });
+  // Null uncertainty/missing lists are valid empty lists. An empty or null facts
+  // list leaves the profile without extractable claims and remains incomplete.
+  if (model.f === null || model.f.length === 0) out.missingInformation.push({ field: "extraction.sections", reason: "No resume facts were extracted; review source completeness." });
   return out;
 }
 export const evidenceExtractionMethodSchema = z.enum(["pdf_text", "ocr"]);

@@ -1,11 +1,11 @@
-import { evaluationModelOutputSchema, evaluationResultSchema, type EvaluationRubric, type EvaluationResult } from "../../shared/schemas/evaluation.ts";
+import { evaluationModelOutputSchema, evaluationResultSchema, type EvaluationAnswerSnapshot, type EvaluationRubric, type EvaluationResult } from "../../shared/schemas/evaluation.ts";
 import type { StoredResumeProfile } from "../../shared/schemas/resume-profile.ts";
 
 export const EVALUATION_SCORING_VERSION = "weighted-evidence-v1";
 
 export type ProfileEvidence = EvaluationResult["evidence"][number];
 
-export function collectProfileEvidence(profile: StoredResumeProfile): ProfileEvidence[] {
+export function collectProfileEvidence(profile: StoredResumeProfile, answers: EvaluationAnswerSnapshot[] = []): ProfileEvidence[] {
   const found = new Map<string, ProfileEvidence>();
   const visit = (value: unknown, path: string): void => {
     if (Array.isArray(value)) { value.forEach((item, i) => visit(item, `${path}[${i}]`)); return; }
@@ -29,6 +29,14 @@ export function collectProfileEvidence(profile: StoredResumeProfile): ProfileEvi
     }
   };
   visit(profile, "profile");
+  for (const answer of answers) {
+    const quote = typeof answer.answerValue === "string" ? answer.answerValue.trim()
+      : Array.isArray(answer.answerValue) ? answer.answerValue.join(", ").trim()
+      : answer.answerValue ? "Yes" : "No";
+    if (!quote) continue;
+    const id = `answer:${answer.answerId}`;
+    found.set(id, { id, evidence: { answerId: answer.answerId, answerVersion: 1, questionId: answer.questionId, questionText: answer.questionText, quote } });
+  }
   return [...found.values()];
 }
 

@@ -5,6 +5,7 @@ import { applicationProfileSnapshots } from "./application-data.ts";
 import { organizationMemberships } from "./memberships.ts";
 import { projectConfigurationVersions } from "./project-configurations.ts";
 import { recruitmentProjects } from "./projects.ts";
+import type { EvaluationAnswerSnapshot } from "../../../shared/schemas/evaluation.ts";
 
 export const evaluationBatchStatus = pgEnum("evaluation_batch_status", ["queued", "running", "completed", "partially_completed", "failed", "cancelled"]);
 export const evaluationItemStatus = pgEnum("evaluation_item_status", ["queued", "processing", "retryable_failure", "completed", "failed", "cancelled"]);
@@ -68,6 +69,7 @@ export const evaluationBatchItems = pgTable("evaluation_batch_items", {
   applicationId: uuid("application_id").notNull(),
   profileSnapshotId: uuid("profile_snapshot_id").notNull(),
   profileVersion: integer("profile_version").notNull(),
+  answerSnapshot: jsonb("answer_snapshot").$type<EvaluationAnswerSnapshot[]>().notNull().default([]),
   status: evaluationItemStatus("status").notNull().default("queued"),
   attemptCount: integer("attempt_count").notNull().default(0),
   maxAttempts: integer("max_attempts").notNull().default(3),

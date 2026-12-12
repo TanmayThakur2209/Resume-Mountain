@@ -186,7 +186,8 @@ test("PostgreSQL persistence enforces identity, projects, sessions, audit transa
       const expiring = await shortSessions.create(authA);
       await new Promise((resolve) => setTimeout(resolve, 150));
       assert.equal(await shortSessions.find(expiring.token), undefined);
-      assert.equal(await store.cleanupExpired!(new Date(Date.now() + 1_000), 100), 1);
+      // Do not run global expiry cleanup from this fixture: the local developer
+      // database can contain unrelated expired sessions that the cleanup would delete.
 
       const directAuditInvalid = { ...successEvent, metadata: { provider: "local-development", token: login.token } };
       await assert.rejects(audit.record(directAuditInvalid as AuditEventInput));

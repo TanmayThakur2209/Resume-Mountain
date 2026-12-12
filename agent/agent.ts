@@ -18,9 +18,9 @@ export default defineAgent({
     if (!apiKey) throw new Error("GROQ_API_KEY is required when AI_PROVIDER=groq.");
     const groq = createGroq({ apiKey, fetch: groqThrottledFetch });
     return {
-      model: withModelOutputTokenCap(groq(aiConfig.model), 2_048),
+      model: withModelOutputTokenCap(groq(aiConfig.model), 4_096),
       modelContextWindowTokens: GROQ_CONTEXT_WINDOW_TOKENS,
-      reasoning: "high",
+      reasoning: "low",
     };
   }),
   tool: false,

@@ -37,6 +37,15 @@ export const startEvaluationBatchSchema = z.object({
 
 export const retryEvaluationBatchSchema = z.object({}).strict();
 
+export const evaluationAnswerSnapshotSchema = z.object({
+  answerId: z.string().uuid(),
+  questionId: z.string().uuid(),
+  questionText: z.string().max(10_000),
+  questionType: z.enum(["short_text", "long_text", "single_choice", "multiple_choice", "boolean"]),
+  answerValue: z.union([z.string(), z.array(z.string()), z.boolean()]),
+}).strict();
+export type EvaluationAnswerSnapshot = z.infer<typeof evaluationAnswerSnapshotSchema>;
+
 export const evaluationEvidenceReferenceSchema = z.object({
   id: z.string().min(1).max(240),
   evidence: storedEvidenceSchema,
