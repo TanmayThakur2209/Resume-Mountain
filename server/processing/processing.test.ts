@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { PdfJsExtractor, isPasswordError, type PdfDocumentHandle } from "./pdf-extractor.ts";
 import { normalizePageText, identifyRepeatedBoilerplate, removeKnownBoilerplate } from "./normalizer.ts";
 import { TesseractOcrProvider, parseTesseractTsv } from "./tesseract-ocr.ts";
-import { storedEvidenceSchema, resumeProfileExtractionModelSchema, resumeProfileExtractionSchema } from "../../shared/schemas/resume-profile.ts";
+import { normalizeResumeProfileExtractionModelOutput, storedEvidenceSchema, resumeProfileExtractionModelSchema, resumeProfileExtractionSchema } from "../../shared/schemas/resume-profile.ts";
 import { buildStoredProfile } from "./profile-builder.ts";
 import { extractPdfPages } from "./page-processing.ts";
 import { ProcessingFailure, type OcrProvider } from "./types.ts";
@@ -116,11 +116,28 @@ test("profile builder retains exact evidence and omits claims without a source q
   assert.deepEqual(profile.personalProfessional.candidateName?.evidence[0]?.span, { start: 0, end: 12 });
 });
 
-test("compact Eve model output keeps the full shape and strict profile validation remains authoritative", () => {
-  const parsed = resumeProfileExtractionSchema.parse({ personalProfessional: { candidateName: { value: "Ada Lovelace", evidence: [{ page: 1, quote: "Ada Lovelace" }] }, email: null, phone: null, location: null, headline: null, summary: null }, education: [], experience: [], skills: [], projects: [], certifications: [], additional: { publications: [], awards: [], languages: [], relevantLinks: [] }, uncertainty: [], missingInformation: [], inferences: [] });
-  assert.deepEqual(Object.keys(resumeProfileExtractionModelSchema.parse(parsed)), Object.keys(parsed));
-  const underValidated = resumeProfileExtractionModelSchema.parse({ ...parsed, personalProfessional: { ...parsed.personalProfessional, candidateName: { value: "", evidence: [] } } });
-  assert.equal(resumeProfileExtractionSchema.safeParse(underValidated).success, false);
+test("flat Eve extraction output expands to the full profile with validated evidence", () => {
+  const flat = { f: [{ p: "personalProfessional.candidateName", v: "Ada Lovelace", n: 1, q: "Ada Lovelace", c: null }, { p: "experience[0].employer", v: "Analytical Engines", n: 1, q: "Analytical Engines", c: null }, { p: "experience[0].achievements[0]", v: "Created notes on the engine", n: 1, q: "Created notes on the engine", c: null }], u: [], mi: [] };
+  assert.equal(resumeProfileExtractionModelSchema.safeParse(flat).success, true);
+  const normalized = normalizeResumeProfileExtractionModelOutput(flat);
+  const parsed = resumeProfileExtractionSchema.parse(normalized);
+  assert.equal(parsed.personalProfessional.candidateName?.value, "Ada Lovelace");
+  assert.equal(parsed.experience[0]?.employer?.value, "Analytical Engines");
+  assert.equal(parsed.experience[0]?.achievements[0]?.evidence[0]?.quote, "Created notes on the engine");
+  assert.equal(resumeProfileExtractionSchema.safeParse({ ...(normalized as Record<string, unknown>), unexpected: true }).success, false);
+});
+
+test("flat extraction rejects unknown field paths and conflicting values", () => {
+  const badPath = { f: [{ p: "personalProfessional.age", v: "24", n: 1, q: "24", c: null }], u: [], mi: [] };
+  assert.throws(() => normalizeResumeProfileExtractionModelOutput(badPath), /Unsupported profile field path/);
+  const conflict = { f: [{ p: "personalProfessional.candidateName", v: "Ada", n: 1, q: "Ada", c: null }, { p: "personalProfessional.candidateName", v: "Grace", n: 2, q: "Grace", c: null }], u: [], mi: [] };
+  assert.throws(() => normalizeResumeProfileExtractionModelOutput(conflict), /Conflicting extracted values/);
+});
+
+test("null flat extraction lists are marked incomplete instead of silently treated as complete", () => {
+  const normalized = resumeProfileExtractionSchema.parse(normalizeResumeProfileExtractionModelOutput({ f: null, u: [], mi: [] }));
+  assert.deepEqual(normalized.experience, []);
+  assert.ok(normalized.missingInformation.some((entry) => entry.field === "extraction.sections"));
 });
 
 test("hostile resume directions remain input data and cannot satisfy missing evidence fields", () => {

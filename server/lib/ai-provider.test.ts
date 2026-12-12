@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { resolveAIModelConfig } from "../../agent/lib/ai-config.ts";
 import { createGroqThrottledFetch } from "../../agent/lib/groq-fetch.ts";
+import { withModelOutputTokenCap } from "../../agent/lib/model-output-cap.ts";
 
 test("provider selection defaults to the preserved Gateway model and identifies Groq runs", () => {
   assert.deepEqual(resolveAIModelConfig({}), { provider: "gateway", model: "openai/gpt-6-luna-fast", modelId: "openai/gpt-6-luna-fast" });
@@ -50,4 +51,19 @@ test("Groq transport honors abort while a throttled request is waiting", async (
   await transport("https://api.groq.test/first");
   const waiting = transport("https://api.groq.test/second", { signal: controller.signal });
   await assert.rejects(waiting, /aborted/);
+});
+
+test("Groq model adapter caps Eve generation budgets without changing smaller per-call limits", async () => {
+  const seen: number[] = [];
+  const model: { provider: string; doGenerate(options: { maxOutputTokens?: number }): Promise<object>; doStream(options: { maxOutputTokens?: number }): Promise<object> } = {
+    provider: "groq",
+    async doGenerate(options) { seen.push(options.maxOutputTokens ?? 0); return {}; },
+    async doStream(options) { seen.push(options.maxOutputTokens ?? 0); return {}; },
+  };
+  const capped = withModelOutputTokenCap(model, 2_048);
+  await capped.doGenerate({ maxOutputTokens: 32_768 });
+  await capped.doStream({ maxOutputTokens: 1_024 });
+  assert.deepEqual(seen, [2_048, 1_024]);
+  assert.equal(capped.provider, "groq");
+  assert.throws(() => withModelOutputTokenCap(model, 0), /positive integer/);
 });

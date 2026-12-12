@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { ApplicationDocument } from "../db/schema/application-data.ts";
 import type { ResumeProfileExtraction, StoredProfileEvidence, StoredResumeProfile } from "../../shared/schemas/resume-profile.ts";
 import { storedResumeProfileSchema } from "../../shared/schemas/resume-profile.ts";
+import { RESUME_PROMPT_VERSION } from "./eve-profile-extractor.ts";
 import type { NormalizedPage } from "./normalizer.ts";
 import { normalizePageText } from "./normalizer.ts";
 
@@ -65,7 +66,7 @@ export function buildStoredProfile(input: { extracted: ResumeProfileExtraction |
     uncertainty: uncertainties,
     missingInformation: missing,
     inferences: [],
-    processing: { jobId: input.jobId || randomUUID(), pipelineVersion: "resume-pipeline-v1", modelId: input.modelId, promptVersion: "resume-profile-prompt-v1", createdAt: (input.now ?? new Date()).toISOString() },
+    processing: { jobId: input.jobId || randomUUID(), pipelineVersion: "resume-pipeline-v1", modelId: input.modelId, promptVersion: RESUME_PROMPT_VERSION, createdAt: (input.now ?? new Date()).toISOString() },
   };
   return storedResumeProfileSchema.parse(profile);
 }

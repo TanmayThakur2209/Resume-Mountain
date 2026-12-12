@@ -68,24 +68,79 @@ export const resumeProfileExtractionSchema = z.object({
   inferences: z.array(z.object({ field: z.string().trim().min(1).max(200), value: z.string().trim().min(1).max(1_000) }).strict()),
 }).strict();
 
-function compactModelSchema(schema: z.ZodTypeAny): z.ZodTypeAny {
-  if (schema instanceof z.ZodObject) {
-    const shape = Object.fromEntries(Object.entries(schema.shape).map(([key, value]) => [key, compactModelSchema(value)]));
-    return z.object(shape);
+const modelFactSchema = z.object({ p: z.string().min(1).max(100), v: z.string().min(1).max(2_000), n: z.number().int().positive(), q: z.string().min(1).max(500), c: z.enum(["technical", "language", "framework", "tool", "domain", "other"]).nullable() });
+const modelUncertaintySchema = z.object({ f: z.string().min(1).max(100), d: z.string().min(1).max(500), n: z.number().int().positive().nullable(), q: z.string().min(1).max(300).nullable() });
+const modelMissingSchema = z.object({ f: z.string().min(1).max(100), r: z.string().min(1).max(300) });
+
+/** Flat transport shape minimizes structured-output schema cost; canonical validation remains authoritative. */
+export const resumeProfileExtractionModelSchema = z.object({ f: z.array(modelFactSchema).max(120).nullable(), u: z.array(modelUncertaintySchema).max(30).nullable(), mi: z.array(modelMissingSchema).max(40).nullable() });
+
+const profileFields: Record<string, string[]> = {
+  personalProfessional: ["candidateName", "email", "phone", "location", "headline", "summary"],
+  education: ["institution", "degree", "fieldOfStudy", "startDate", "endDate", "grade"],
+  experience: ["employer", "jobTitle", "startDate", "endDate"],
+  skills: ["name", "proficiency"], projects: ["name", "description", "role"], certifications: ["name", "issuer", "date"],
+};
+const arrayFields: Record<string, string[]> = { experience: ["responsibilities", "achievements", "technologies"], projects: ["technologies", "contributions", "outcomes"], additional: ["publications", "awards", "languages", "relevantLinks"] };
+
+/** Expand allowlisted flat paths; reject malformed/conflicting claims rather than silently dropping facts. */
+export function normalizeResumeProfileExtractionModelOutput(value: unknown): unknown {
+  const model = resumeProfileExtractionModelSchema.parse(value);
+  const out: any = { personalProfessional: Object.fromEntries(profileFields.personalProfessional!.map((field) => [field, null])), education: [], experience: [], skills: [], projects: [], certifications: [], additional: Object.fromEntries(arrayFields.additional!.map((field) => [field, []])), uncertainty: [], missingInformation: [], inferences: [] };
+  const sections: Record<string, Map<number, any>> = {};
+  const extras: Record<string, Map<number, any[]>> = {};
+  const assign = (row: any, field: string, fact: typeof model.f extends (infer T)[] | null ? T : never) => {
+    const claim = { value: fact.v, evidence: [{ page: fact.n, quote: fact.q }] };
+    if (row[field] && row[field].value !== claim.value) throw new Error(`Conflicting extracted values for ${field}`);
+    if (row[field]) { if (!row[field].evidence.some((item: { page: number; quote: string }) => item.page === fact.n && item.quote === fact.q)) row[field].evidence.push(claim.evidence[0]); } else row[field] = claim;
+    if (field === "name" && fact.c) row.category = fact.c;
+  };
+  for (const fact of model.f ?? []) {
+    const personal = /^personalProfessional\.([A-Za-z]+)$/.exec(fact.p);
+    const record = /^(education|experience|skills|projects|certifications)\[(\d+)\]\.([A-Za-z]+)$/.exec(fact.p);
+    const list = /^(experience|projects)\[(\d+)\]\.(responsibilities|achievements|technologies|contributions|outcomes)\[(\d+)\]$/.exec(fact.p);
+    const additional = /^additional\.(publications|awards|languages|relevantLinks)\[(\d+)\]$/.exec(fact.p);
+    if (personal) {
+      if (!profileFields.personalProfessional!.includes(personal[1]!)) throw new Error(`Unsupported profile field path: ${fact.p}`);
+      assign(out.personalProfessional, personal[1]!, fact); continue;
+    }
+    if (record) {
+      const [, section, idx, field] = record;
+      if (!profileFields[section!]!.includes(field!)) throw new Error(`Unsupported profile field path: ${fact.p}`);
+      const map = sections[section!] ??= new Map(); const row = map.get(Number(idx)) ?? {}; map.set(Number(idx), row); assign(row, field!, fact); continue;
+    }
+    if (list) {
+      const [, section, idx, field, itemIdx] = list;
+      if (!arrayFields[section!]!.includes(field!)) throw new Error(`Unsupported profile field path: ${fact.p}`);
+      const sectionMap = sections[section!] ??= new Map();
+      if (!sectionMap.has(Number(idx))) sectionMap.set(Number(idx), {});
+      const key = `${section}.${idx}.${field}`; const map = extras[key] ??= new Map(); const items = map.get(Number(itemIdx)) ?? []; map.set(Number(itemIdx), items);
+      items.push({ value: fact.v, evidence: [{ page: fact.n, quote: fact.q }] }); continue;
+    }
+    if (additional) {
+      const [, field, idx] = additional;
+      if (!arrayFields.additional!.includes(field!)) throw new Error(`Unsupported profile field path: ${fact.p}`);
+      const key = `additional.${field}`; const map = extras[key] ??= new Map(); const items = map.get(Number(idx)) ?? []; map.set(Number(idx), items);
+      items.push({ value: fact.v, evidence: [{ page: fact.n, quote: fact.q }] }); continue;
+    }
+    throw new Error(`Unsupported profile field path: ${fact.p}`);
   }
-  if (schema instanceof z.ZodArray) return z.array(compactModelSchema(schema.element as z.ZodTypeAny));
-  if (schema instanceof z.ZodNullable) return compactModelSchema(schema.unwrap() as z.ZodTypeAny).nullable();
-  if (schema instanceof z.ZodString) return z.string();
-  return schema;
+  for (const section of ["education", "experience", "skills", "projects", "certifications"]) out[section] = [...(sections[section]?.entries() ?? [])].sort(([a], [b]) => a - b).map(([, row]) => row);
+  for (const [key, map] of Object.entries(extras)) {
+    const [section, idx, field] = key.split("."); const values = [...map.entries()].sort(([a], [b]) => a - b).flatMap(([, rows]) => rows);
+    if (section === "additional") out.additional[idx!] = values;
+    else { const row = sections[section!]?.get(Number(idx)); if (row) row[field!] = values; }
+  }
+  out.education = out.education.map((row: any) => Object.fromEntries(profileFields.education!.map((field) => [field, row[field] ?? null])));
+  out.experience = out.experience.map((row: any) => Object.fromEntries([...profileFields.experience!, ...arrayFields.experience!].map((field) => [field, row[field] ?? (arrayFields.experience!.includes(field) ? [] : null)])));
+  out.skills = out.skills.map((row: any) => ({ name: row.name ?? null, category: row.category ?? "other", proficiency: row.proficiency ?? null }));
+  out.projects = out.projects.map((row: any) => Object.fromEntries([...profileFields.projects!, ...arrayFields.projects!].map((field) => [field, row[field] ?? (arrayFields.projects!.includes(field) ? [] : null)])));
+  out.certifications = out.certifications.map((row: any) => Object.fromEntries(profileFields.certifications!.map((field) => [field, row[field] ?? null])));
+  out.uncertainty = (model.u ?? []).map((item) => ({ field: item.f, detail: item.d, evidence: item.n && item.q ? [{ page: item.n, quote: item.q }] : [] }));
+  out.missingInformation = (model.mi ?? []).map((item) => ({ field: item.f, reason: item.r }));
+  if (model.f === null || model.u === null || model.mi === null) out.missingInformation.push({ field: "extraction.sections", reason: "The model omitted a section list; review source completeness." });
+  return out;
 }
-
-/**
- * Keep the model-facing shape complete while omitting descriptive string/array
- * constraints and strict-object metadata that consume provider prompt tokens.
- * The full schema above remains the authoritative validator after model output.
- */
-export const resumeProfileExtractionModelSchema = compactModelSchema(resumeProfileExtractionSchema) as z.ZodType<ResumeProfileExtraction>;
-
 export const evidenceExtractionMethodSchema = z.enum(["pdf_text", "ocr"]);
 
 export const storedEvidenceSchema = z.object({
