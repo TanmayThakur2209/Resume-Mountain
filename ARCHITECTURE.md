@@ -81,7 +81,6 @@ Keep local configuration in an ignored `.env.local` (or the established ignored 
 | `LOCAL_AUTH_EMAIL`, `LOCAL_AUTH_PASSWORD` | Required local sign-in credentials; password must be at least 12 characters. Keep only in ignored `.env.local`. |
 | `LOCAL_AUTH_USER_ID`, `LOCAL_AUTH_TENANT_ID`, `LOCAL_AUTH_DISPLAY_NAME`, `LOCAL_AUTH_ROLE` | Required server-side local manager identity selector; the user, organization, active membership and role must already exist in PostgreSQL. The browser cannot choose these values. |
 | `LOCAL_AUTH_ORGANIZATION_NAME`, `LOCAL_AUTH_ORGANIZATION_SLUG` | Required only for `npm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
-pm run db:seed:local`; configure the initial organization for explicit local bootstrap. The command refuses production and never upgrades existing memberships. |
 | `SESSION_TTL_SECONDS` | Optional session lifetime from 300 to 604800 seconds; defaults to 28800 seconds. |
 | `AI_PROVIDER` | `groq` for direct Groq in local development or `gateway` to retain the Vercel AI Gateway model route. |
 | `AI_MODEL` | Provider model ID; Groq defaults to `openai/gpt-oss-120b`, Gateway to `openai/gpt-6-luna-fast`. |

@@ -84,7 +84,7 @@
 **Dependencies:** Phases 2A-2C; existing Drizzle ORM 0.45.4, `pg` 8.23.1 and Zod 4.6.7. No package was added. No Redis/BullMQ or background cleanup worker.
 
 **Acceptance:** Runtime sessions are durable and store only SHA-256 token digests; expired/revoked sessions and inactive identity records are denied. Identity and role derive from persisted active records, never client values. Project access fails closed across tenants, inactive organizations and missing memberships. Successful login/session creation, logout/revocation and first membership bootstrap are audited transactionally; audit reads use session tenant only and mutation is rejected by PostgreSQL. Local bootstrap is disabled in production, creates only the initial identity/organization in an empty identity database, is a no-op for an exact state, and never upgrades an existing account or membership. Expired-session removal is explicit/manual. Local auth remains non-production; no recruitment behavior was implemented.
-## Phase 3 ? Projects and public/private intake (implemented)
+## Phase 3 - Projects and public/private intake (implemented)
 
 **Ordered work completed:**
 
@@ -98,10 +98,10 @@
 
 **Tests and checks:** shared schema tests cover criteria and strict inputs; rate-limit tests cover per-key limits and windows; API tests cover storage error responses; database integration tests cover public/private intake, required answers, idempotency, duplicate suggestions and manager confirmation, candidate reuse across multiple projects/intake modes, application-specific records, tenant isolation, status/history, notes and documents. Run `npm run db:migrate`, `npm run db:check`, `npm run typecheck`, `npm run test:api`, `npm run test:db`, `npm run build:web`, and `npm run build:agent`.
 
-**Dependencies:** Phases 2A?2D; existing Node HTTP, PostgreSQL/Drizzle, Zod, storage, session, authorization, and audit foundations. No new dependency is required for Phase 3.
+**Dependencies:** Phases 2A-2D; existing Node HTTP, PostgreSQL/Drizzle, Zod, storage, session, authorization, and audit foundations. No new dependency is required for Phase 3.
 
 **Acceptance:** a manager can create/configure/publish or privately manage a project, collect public applications or stage and explicitly confirm private uploads, inspect application-scoped records and history, review possible duplicate identities without automatic merge, and manage project membership within tenant/project authorization. Both intake paths use the same candidate/application identity model. Intake does not parse resumes, run AI evaluation, reject/shortlist candidates, or contact them.
-## Phase 4 ? Resume intelligence pipeline (implemented locally)
+## Phase 4 - Resume intelligence pipeline (implemented locally)
 
 **Status:** Implemented for PDF intake through application-scoped profile snapshots. Public applications enqueue after a successful submission transaction. Private applications enqueue only after explicit import confirmation. Both call the same processing queue and extraction path.
 

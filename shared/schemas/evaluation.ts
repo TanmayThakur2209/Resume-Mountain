@@ -3,6 +3,9 @@ import { storedEvidenceSchema } from "./resume-profile.ts";
 
 const prohibited = /\b(age|date of birth|gender|sex|race|ethnicity|religion|disability|marital status|pregnan\w*|nationality|citizenship|sexual orientation|caste|veteran status|college prestige|university prestige|institution prestige|school ranking|career gaps?|employment gaps?|culture fit|native speaker|zip code|postcode)\b/i;
 
+// Technical idioms that contain a protected-looking word but are job-related for engineering roles.
+const technicalPhrases = /\b(race conditions?|data races?|(?:message|data|cache|record|log|token|queue|item|event) age|age of (?:messages?|data|records?|events?))\b/gi;
+
 export const evaluationCriterionSchema = z.object({
   id: z.string().uuid(),
   name: z.string().trim().min(1).max(120),
@@ -10,7 +13,8 @@ export const evaluationCriterionSchema = z.object({
   weight: z.number().int().min(1).max(100),
   qualification: z.enum(["required", "preferred"]),
 }).strict().superRefine((criterion, ctx) => {
-  if (prohibited.test(`${criterion.name} ${criterion.description}`)) ctx.addIssue({ code: "custom", message: "Evaluation criteria must be job-related and cannot use protected attributes, prestige, or career gaps." });
+  const matched = `${criterion.name} ${criterion.description}`.replace(technicalPhrases, " ").match(prohibited);
+  if (matched) ctx.addIssue({ code: "custom", message: `Evaluation criteria must be job-related and cannot use protected attributes, prestige, or career gaps (found "${matched[0]}"). Rephrase the criterion.` });
 });
 
 export const evaluationRubricSchema = z.object({
