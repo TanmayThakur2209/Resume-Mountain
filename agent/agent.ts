@@ -7,6 +7,7 @@ import { groqThrottledFetch } from "./lib/groq-fetch.ts";
 const aiConfig = resolveAIModelConfig();
 
 export default defineAgent({
+  defaultTools: false,
   model: defineDynamic(() => {
     if (aiConfig.provider === "gateway") {
       return { model: aiConfig.model, reasoning: "high" };
