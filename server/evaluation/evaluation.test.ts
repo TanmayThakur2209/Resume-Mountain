@@ -94,3 +94,10 @@ test("provider-unavailable Eve calls fail instead of producing a fabricated resu
   const provider = new EveEvaluationProvider("http://127.0.0.1:1");
   await assert.rejects(provider.evaluate({ job: {}, rubric, profile, evidence }));
 });
+
+test("evaluation message tells the model to use uncertain for closely related technologies", () => {
+  const message = buildEvaluationMessage({ jobDescription: "Build APIs" }, rubric, []);
+  assert.match(message, /closely related evidence exists/);
+  assert.match(message, /use uncertain/);
+  assert.match(message, /absence is not a negative/);
+});
