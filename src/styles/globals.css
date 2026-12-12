@@ -35,6 +35,33 @@
   --sidebar-width: 244px;
 }
 
+.cursor-trail {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 2147483647;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 180ms ease-out;
+}
+
+.cursor-trail-visible {
+  opacity: 1;
+}
+
+.cursor-trail-path {
+  fill: none;
+  stroke: #080808;
+  stroke-width: 4px;
+  stroke-linecap: round;
+  stroke-dasharray: 0.1px 8px;
+}
+
+@media (pointer: coarse), (prefers-reduced-motion: reduce) {
+  .cursor-trail { display: none; }
+}
+
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);

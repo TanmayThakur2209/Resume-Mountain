@@ -28,8 +28,8 @@ export function Sidebar({ mobileOpen, onNavigate }: SidebarProps) {
       <div className="relative z-[1] flex items-center gap-[11px] bg-[#f8f7f1] px-2 pb-[26px]">
         <MountainMark className="h-10 w-10 shrink-0" />
         <div className="flex min-w-0 flex-col">
-          <span className="text-sm font-bold tracking-[-0.045em] text-[#343d34]">resume mountain</span>
-          <span className="mt-[5px] text-[13px] tracking-[0.025em] text-[#8b9086]">People, in perspective</span>
+          <span className="font-serif text-[17px] font-semibold tracking-[-0.035em] text-[#343d34]">Resume Mountain</span>
+          <span className="mt-1 font-mono text-[10px] tracking-[0.13em] text-[#8b9086]">PEOPLE, IN PERSPECTIVE</span>
         </div>
       </div>
       <div className="mb-[26px] mx-px flex items-center gap-2.5 rounded-xl border border-[#e8e6dc] bg-[#f0efe8] p-2.5">
@@ -55,7 +55,7 @@ export function Sidebar({ mobileOpen, onNavigate }: SidebarProps) {
           <span className="font-mono text-sm text-[#a1a599]">BUILT FOR GOOD JUDGMENT</span>
         </div>
         <div className="flex items-center gap-[7px] border-t border-[#e6e5dc] px-[7px] pt-3.5 text-[13px] text-[#8b9086]">
-          <span className="size-1.5 rounded-full bg-[#7d9b7f]" />Local workspace<span className="ml-auto rounded bg-[#e9e8df] px-[5px] py-0.5 font-mono text-xs text-[#767d71]">DEV</span>
+          <span className="size-1.5 rounded-full bg-[#7d9b7f]" />Workspace
         </div>
       </div>
     </aside>
