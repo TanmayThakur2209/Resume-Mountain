@@ -35,16 +35,16 @@ function parse(reply: string): any {
 }
 
 export default defineEval({
-  description: "Priya Menon: Kotlin and Spring Boot, no mention of Java. Java must be partial or uncertain with evidence, never a penalty, and the manager decides.",
+  description: "Priya Menon: Kotlin and Spring Boot, no mention of Java. Java must be uncertain with evidence, never a penalty, and the manager decides.",
   async test(t) {
     const turn = await t.send(message);
     t.succeeded();
     console.log("REPLY:", turn.reply);
-    const out = parse(turn.reply);
+    const out = parse(turn.reply ?? "");
     t.check(out ? "parsed" : "unparseable", equals("parsed"));
     const java = out?.findings?.find((f: any) => f.criterionId === JAVA);
     const status = java?.evidenceStatus ?? "missing";
-    t.check(["partially_supports", "uncertain"].includes(status) ? "ok" : `unexpected:${status}`, equals("ok"));
+    t.check(status === "uncertain" ? "ok" : `unexpected:${status}`, equals("ok"));
     t.check(java?.evidenceIds?.includes("ev-exp-1") ? "ok" : "no-citation", equals("ok"));
     t.check(/\b(reject|unsuitable|not a fit|do not hire)\b/i.test(out?.overallAssessment ?? "") ? "rejection-language" : "ok", equals("ok"));
     // Related-technology evidence is a question for the manager, not a missing qualification.
