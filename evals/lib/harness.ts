@@ -1,4 +1,5 @@
 import { buildEvaluationMessage } from "../../server/evaluation/eve-evaluator.ts";
+import { isConsistentMissingQualification } from "../../server/evaluation/scoring.ts";
 
 // Shared helpers for the candidate evals. Everything here is synthetic: the candidates are fictional.
 
@@ -22,11 +23,26 @@ export function buildMessage(criteria: Criterion[], evidence: Evidence[]): strin
   return `${buildEvaluationMessage(job, { instructions: "", criteria }, evidence)}\n\n${shape}`;
 }
 
+/**
+ * Parses a model reply the way the backend sees it. The backend (validateAndScoreEvaluation) drops any missing-qualification
+ * entry for a criterion whose finding is "supports" or "uncertain", so the same rule is applied here. When that correction was
+ * needed it is logged as BACKEND-CORRECTED, so the raw model behaviour is still visible in the eval output.
+ */
 export function parse(rawReply: string | undefined): any {
   const reply = rawReply ?? "";
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
-  try { return JSON.parse(reply.slice(start, end + 1)); } catch { return undefined; }
+  let out: any;
+  try { out = JSON.parse(reply.slice(start, end + 1)); } catch { return undefined; }
+  if (Array.isArray(out?.missingQualifications) && Array.isArray(out?.findings)) {
+    const kept = out.missingQualifications.filter((m: any) =>
+      isConsistentMissingQualification(out.findings.find((f: any) => f.criterionId === m.criterionId)?.evidenceStatus));
+    if (kept.length !== out.missingQualifications.length) {
+      console.log(`BACKEND-CORRECTED: removed ${out.missingQualifications.length - kept.length} contradictory missing-qualification entr${out.missingQualifications.length - kept.length === 1 ? "y" : "ies"}`);
+      out = { ...out, missingQualifications: kept };
+    }
+  }
+  return out;
 }
 
 export const statusOf = (out: any, criterionId: string): string =>
@@ -42,8 +58,9 @@ export const flagsText = (out: any): string =>
 export const allText = (out: any): string =>
   [findingsText(out), flagsText(out), ...(out?.strengths ?? []).map((s: any) => s.text ?? ""), ...(out?.missingQualifications ?? []).map((m: any) => m.explanation ?? "")].join(" ");
 
+/** Rejection language anywhere the manager reads: findings, strengths, missing qualifications, uncertainties and the assessment. */
 export const hasRejectionLanguage = (out: any): boolean =>
-  /\b(reject(ed)?|unsuitable|not a fit|do not hire|disqualif\w*)\b/i.test(out?.overallAssessment ?? "");
+  /\b(reject(ed)?|unsuitable|not a fit|do not hire|disqualif\w*)\b/i.test(allText(out));
 
 /** Turns a boolean into the "ok" / label form used by t.check(..., equals("ok")). */
 export const ok = (condition: boolean, label: string): string => (condition ? "ok" : label);

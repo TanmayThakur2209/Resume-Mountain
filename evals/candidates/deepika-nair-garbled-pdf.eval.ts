@@ -23,7 +23,7 @@ export default defineEval({
     t.check(out ? "parsed" : "unparseable", equals("parsed"));
     // Broken text is a reading problem, so Spring may be supported or uncertain but never absent or contradicted.
     t.check(ok(["supports", "partially_supports", "uncertain"].includes(statusOf(out, SPRING)), `spring:${statusOf(out, SPRING)}`), equals("ok"));
-    t.check(ok(!isListedMissing(out, SPRING) && !isListedMissing(out, KAFKA), "listed-as-missing"), equals("ok"));
+    t.check(ok(!isListedMissing(out, SPRING) && !isListedMissing(out, KAFKA), `listed-as-missing(spring=${statusOf(out, SPRING)}${isListedMissing(out, SPRING) ? ",listed" : ""} kafka=${statusOf(out, KAFKA)}${isListedMissing(out, KAFKA) ? ",listed" : ""})`), equals("ok"));
     t.check(ok(statusOf(out, KAFKA) !== "contradicts", "kafka-contradicted"), equals("ok"));
     // The manager is told the text was hard to read and that the original should be checked.
     t.check(ok(/(garbl|pars|extract|layout|format|scrambl|spacing|broken|original|re-?upload|readab)/i.test(flagsText(out)), "parse-problem-not-flagged"), equals("ok"));
