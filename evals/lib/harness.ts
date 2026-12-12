@@ -22,7 +22,8 @@ export function buildMessage(criteria: Criterion[], evidence: Evidence[]): strin
   return `${buildEvaluationMessage(job, { instructions: "", criteria }, evidence)}\n\n${shape}`;
 }
 
-export function parse(reply: string): any {
+export function parse(rawReply: string | undefined): any {
+  const reply = rawReply ?? "";
   const start = reply.indexOf("{");
   const end = reply.lastIndexOf("}");
   try { return JSON.parse(reply.slice(start, end + 1)); } catch { return undefined; }
