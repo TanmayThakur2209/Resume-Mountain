@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { evaluationModelOutputSchema, evaluationRubricSchema } from "../../shared/schemas/evaluation.ts";
 import { storedResumeProfileSchema } from "../../shared/schemas/resume-profile.ts";
 import { EveEvaluationProvider, buildEvaluationMessage } from "./eve-evaluator.ts";
-import { collectProfileEvidence, validateAndScoreEvaluation } from "./scoring.ts";
+import { collectProfileEvidence, isConsistentMissingQualification, validateAndScoreEvaluation } from "./scoring.ts";
 
 const criterion1 = "11111111-1111-4111-8111-111111111111";
 const criterion2 = "22222222-2222-4222-8222-222222222222";
@@ -93,4 +93,71 @@ test("candidate prompt-injection content is JSON data after explicit untrusted-i
 test("provider-unavailable Eve calls fail instead of producing a fabricated result", async () => {
   const provider = new EveEvaluationProvider("http://127.0.0.1:1");
   await assert.rejects(provider.evaluate({ job: {}, rubric, profile, evidence }));
+});
+
+test("evaluation message tells the model to use uncertain for closely related technologies", () => {
+  const message = buildEvaluationMessage({ jobDescription: "Build APIs" }, rubric, []);
+  assert.match(message, /closely related evidence exists/);
+  assert.match(message, /use uncertain/);
+  assert.match(message, /absence is not a negative/);
+});
+
+// Synthetic Kotlin + Spring Boot candidate: no "Java" anywhere. Evidence ids stand in for the Kotlin and Spring Boot claims.
+const JAVA = "44444444-4444-4444-8444-444444444444";
+const SPRING = "55555555-5555-4555-8555-555555555555";
+const BACKEND = "66666666-6666-4666-8666-666666666666";
+const kotlinRubric = evaluationRubricSchema.parse({ criteria: [
+  { id: JAVA, name: "Java", description: "Professional experience writing backend services in Java.", weight: 40, qualification: "required" },
+  { id: SPRING, name: "Spring", description: "Experience with the Spring framework.", weight: 30, qualification: "required" },
+  { id: BACKEND, name: "Backend experience", description: "At least 3 years of backend experience.", weight: 30, qualification: "required" },
+], instructions: "" });
+const kotlinEvidence = [
+  { id: "ev-kotlin", evidence: evidence[0]!.evidence },
+  { id: "ev-spring", evidence: evidence[0]!.evidence },
+];
+type Status = "supports" | "partially_supports" | "contradicts" | "not_found" | "uncertain";
+function kotlinOutput(javaStatus: Status, missing: string[]) {
+  const finding = (criterionId: string, evidenceStatus: Status, evidenceIds: string[]) => ({ criterionId, evidenceStatus, explanation: "Assessed from the supplied evidence.", evidenceIds });
+  return {
+    findings: [finding(JAVA, javaStatus, javaStatus === "not_found" ? [] : ["ev-kotlin"]), finding(SPRING, "supports", ["ev-spring"]), finding(BACKEND, "supports", ["ev-kotlin"])],
+    strengths: [{ text: "Five years of backend services in Kotlin with Spring Boot", evidenceIds: ["ev-kotlin"] }],
+    missingQualifications: missing.map((criterionId) => ({ criterionId, explanation: "Not stated in the profile.", evidenceIds: [] })),
+    uncertainties: [],
+    overallAssessment: "Related evidence exists for Java; the hiring manager decides whether it counts.",
+  };
+}
+
+test("Kotlin evidence for a Java criterion stays uncertain, unscored and out of missing qualifications, even if the model lists it", () => {
+  // The contradictory shape the live eval produced once in eight runs: Java uncertain AND listed as missing.
+  const result = validateAndScoreEvaluation({ rawOutput: kotlinOutput("uncertain", [JAVA]), rubric: kotlinRubric, evidence: kotlinEvidence });
+  const java = result.findings.find((f) => f.criterionId === JAVA)!;
+  assert.equal(java.evidenceStatus, "uncertain");
+  assert.ok(java.evidenceIds.includes("ev-kotlin"));
+  assert.equal(java.score, null);
+  assert.equal(result.missingQualifications.some((m) => m.criterionId === JAVA), false);
+  assert.equal(result.assessedWeight, 60);
+  assert.equal(result.unassessedWeight, 40);
+});
+
+test("Spring Boot evidence supports the Spring criterion directly and is never hedged or listed as missing", () => {
+  const result = validateAndScoreEvaluation({ rawOutput: kotlinOutput("uncertain", [JAVA, SPRING]), rubric: kotlinRubric, evidence: kotlinEvidence });
+  const spring = result.findings.find((f) => f.criterionId === SPRING)!;
+  assert.equal(spring.evidenceStatus, "supports");
+  assert.equal(spring.score, 4);
+  assert.equal(result.missingQualifications.some((m) => m.criterionId === SPRING), false);
+  assert.equal(result.calculatedScore, 100);
+});
+
+test("genuinely absent evidence is still reported as a missing qualification", () => {
+  const notFound = validateAndScoreEvaluation({ rawOutput: kotlinOutput("not_found", [JAVA]), rubric: kotlinRubric, evidence: kotlinEvidence });
+  assert.equal(notFound.findings.find((f) => f.criterionId === JAVA)!.score, null);
+  assert.deepEqual(notFound.missingQualifications.map((m) => m.criterionId), [JAVA]);
+  const contradicted = validateAndScoreEvaluation({ rawOutput: kotlinOutput("contradicts", [JAVA]), rubric: kotlinRubric, evidence: kotlinEvidence });
+  assert.deepEqual(contradicted.missingQualifications.map((m) => m.criterionId), [JAVA]);
+});
+
+test("only supported or uncertain findings are inconsistent with a missing qualification", () => {
+  assert.equal(isConsistentMissingQualification("supports"), false);
+  assert.equal(isConsistentMissingQualification("uncertain"), false);
+  for (const status of ["partially_supports", "contradicts", "not_found", undefined]) assert.equal(isConsistentMissingQualification(status), true);
 });

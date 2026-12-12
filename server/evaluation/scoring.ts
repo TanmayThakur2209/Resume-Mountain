@@ -5,6 +5,15 @@ export const EVALUATION_SCORING_VERSION = "weighted-evidence-v1";
 
 export type ProfileEvidence = EvaluationResult["evidence"][number];
 
+/**
+ * A criterion whose finding is "supports" or "uncertain" must not also be listed as a missing qualification.
+ * Related but not identical evidence (Kotlin for a Java criterion) is a question for the hiring manager, not an absence,
+ * so the backend enforces this and the model instructions are only guidance. Findings themselves are never changed here.
+ */
+export function isConsistentMissingQualification(status: string | undefined): boolean {
+  return status !== "supports" && status !== "uncertain";
+}
+
 export function collectProfileEvidence(profile: StoredResumeProfile): ProfileEvidence[] {
   const found = new Map<string, ProfileEvidence>();
   const visit = (value: unknown, path: string): void => {
@@ -54,7 +63,7 @@ export function validateAndScoreEvaluation(input: {
   const missingQualifications = output.missingQualifications.map((finding) => {
     if (!criterionIds.has(finding.criterionId) || finding.evidenceIds.some((id) => !evidenceIds.has(id))) throw new Error("evaluation_evidence_invalid");
     return finding;
-  });
+  }).filter((finding) => isConsistentMissingQualification(findings.get(finding.criterionId)?.evidenceStatus));
   const uncertainties = output.uncertainties.map((finding) => {
     if (finding.evidenceIds.some((id) => !evidenceIds.has(id))) throw new Error("evaluation_evidence_invalid");
     return finding;
