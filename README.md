@@ -490,7 +490,7 @@ Copy-Item .env.example .env.local
 Edit `.env.local` before starting the services:
 
 - Set `POSTGRES_PASSWORD` to a local database password and use the same password in `DATABASE_URL`. If it contains URL-reserved characters, percent-encode them in `DATABASE_URL`.
-- Set `LOCAL_AUTH_EMAIL` and `LOCAL_AUTH_PASSWORD` for local sign-in. The password must be at least 12 characters. The email must match the persisted user when the database has already been seeded.
+- Set `LOCAL_AUTH_EMAIL` and `LOCAL_AUTH_PASSWORD` for local sign-in. The password must be at least 12 characters. The configured email must match the active user already stored in PostgreSQL; the password is read from `.env.local` by the API and is not stored in the database.
 - Set `LOCAL_AUTH_USER_ID` and `LOCAL_AUTH_TENANT_ID` to UUIDs. The supplied example UUIDs are for a fresh local database; an existing database requires the matching user and organization IDs already stored in PostgreSQL.
 - For live resume extraction and evaluation, keep `AI_PROVIDER=groq` and set `GROQ_API_KEY`. The key stays on the server. To use the retained Gateway option, set `AI_PROVIDER=gateway` and configure its provider credentials.
 
@@ -505,7 +505,7 @@ Relevant configuration includes:
 | `AI_MODEL` | Provider model identifier; Groq defaults to `openai/gpt-oss-120b` |
 | `GROQ_API_KEY` | Server-side key required when using Groq |
 
-The environment template lists the variables required for this local setup. The local bootstrap creates the initial development user, organization, and owner membership only in a new, empty database; it does not update existing records.
+The environment template lists the variables required for this local setup. `npm run db:seed:local` reads `.env.local` automatically and creates the initial development user, organization, and owner membership only in a new, empty database; it does not update existing records. For an already-seeded database, keep `LOCAL_AUTH_EMAIL`, `LOCAL_AUTH_USER_ID`, and `LOCAL_AUTH_TENANT_ID` aligned with the persisted user and organization. Changing `LOCAL_AUTH_EMAIL` alone does not rename the database user. A new `LOCAL_AUTH_PASSWORD` takes effect after restarting the API.
 
 Never commit `.env.local` or API credentials.
 
@@ -523,7 +523,7 @@ npm run db:migrate
 
 ### 6. Create the First Local Manager
 
-Run this once for a new, empty local database. It creates the configured development user, organization, and owner membership. It refuses to change existing identities or roles.
+Run this once for a new, empty local database. It reads the identity values from `.env.local`, creates the configured development user, organization, and owner membership, and refuses to change existing identities or roles. It is not an account-update command.
 
 ```powershell
 npm run db:seed:local
@@ -552,6 +552,8 @@ npm run dev
 | Backend readiness | http://localhost:3001/api/ready |
 
 Use `http://localhost:5173` consistently. The browser origin must exactly match `APP_BASE_URL` for origin validation; `127.0.0.1` and `localhost` are different browser origins.
+
+At sign-in, use the exact `LOCAL_AUTH_EMAIL` and `LOCAL_AUTH_PASSWORD` values in the `.env.local` used to start the API. The email must identify the active database user selected by `LOCAL_AUTH_USER_ID`; on an existing database, changing the email in `.env.local` does not update that user's stored email. Keep reviewer demo credentials private and out of the project ZIP.
 
 ---
 
@@ -651,7 +653,7 @@ npm run db:check
 npm run build
 ```
 
-The API suite covers authentication, authorization, validation, application services, evaluations, shortlisting, interviews, communications, fairness, and deletion. The database suite requires the PostgreSQL service and configured `.env.local`. Use a disposable local database for integration tests when preserving existing records matters. `npm run build` runs both the frontend production build and Eve build.
+The API suite covers authentication, authorization, validation, application services, evaluations, shortlisting, interviews, communications, fairness, and deletion. The database suite requires the PostgreSQL service and configured `.env.local`. Use a disposable local database for integration tests when preserving existing records matters. `npm run build` runs both the frontend production build and Eve build. Stop the local Vite/Eve development processes before running the full build on Windows; an active Eve process can hold `.output` and prevent the build from replacing it.
 
 ---
 
@@ -661,6 +663,7 @@ Resume Mountain has implemented its core recruitment workflows, including projec
 
 The following require additional configuration or verification:
 
+- Dashboard metrics/activity and the Settings page are previews backed by sample data. Profile editing, preference persistence, and integration setup are not implemented; backend sign-in and access control are implemented separately.
 - Throughput at 1,000+ applications has not been benchmarked; no processing-time guarantee is made.
 - Live extraction and evaluation require a working model-provider account and credentials. Evaluation quality should be checked against representative synthetic resumes and rubrics.
 - OCR on scanned resumes requires Tesseract and language data to be installed locally.
