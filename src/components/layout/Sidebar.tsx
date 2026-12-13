@@ -1,6 +1,5 @@
 ﻿import { useEffect, useState } from "react";
 import { NavLink } from "react-router-dom";
-import { ChevronDown } from "lucide-react";
 import { MountainMark } from "@/components/brand/MountainMark";
 import { navigationItems } from "@/components/layout/navigation";
 import { cn } from "@/lib/utils";
@@ -38,7 +37,6 @@ export function Sidebar({ mobileOpen, onNavigate }: SidebarProps) {
           <span className="font-mono text-xs tracking-[0.12em] text-[#8b9086]">WORKSPACE</span>
           <span className="text-sm font-semibold text-[#42483f]">Northstar Studio</span>
         </div>
-        <ChevronDown aria-hidden="true" className="size-4 text-[#899085]" />
       </div>
       <div className="mb-[9px] mx-2 font-mono text-xs tracking-[0.13em] text-[#9a9e94]">WORKSPACE</div>
       <nav aria-label="Primary navigation" className="flex flex-col gap-1">
