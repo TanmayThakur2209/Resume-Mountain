@@ -58,6 +58,15 @@
   stroke-dasharray: 0.1px 8px;
 }
 
+.sidebar-nav-scroll {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.sidebar-nav-scroll::-webkit-scrollbar {
+  display: none;
+}
+
 @media (pointer: coarse), (prefers-reduced-motion: reduce) {
   .cursor-trail { display: none; }
 }
